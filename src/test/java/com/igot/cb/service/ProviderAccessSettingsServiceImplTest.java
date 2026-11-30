@@ -852,6 +852,56 @@ class ProviderAccessSettingsServiceImplTest {
   }
 
   @Test
+  @SuppressWarnings("unchecked")
+  void notificationUpsert_savesAddedThresholdAlreadyReachedAsSent() {
+    // KB-16409: at 76% with 75% sent, 75 is replaced by 60; 60 is already reached, so it is saved
+    // as sent and never emailed, while 80 is not reached yet and is emailed when crossed.
+    mockPartner(100);
+    mockCounters(76, Map.of());
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(75, true, 100, false)));
+    Map<String, Object> request = notificationRequest(true);
+    request.put(Constants.THRESHOLDS, List.of(60, 80, 100));
+
+    ApiResponse response = service.notificationUpsert(request, "token");
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+    verify(cassandraOperation).updateRecord(anyString(), anyString(), captor.capture(), anyMap());
+    assertEquals(Map.of(60, true, 80, false, 100, false), captor.getValue().get(Constants.ALERT_THRESHOLDS_COL));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void notificationUpsert_savesAddedThresholdAsNotSentWhenNoOverAllLimit() {
+    mockPartner(0);
+    mockCounters(76, Map.of());
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(75, false)));
+    Map<String, Object> request = notificationRequest(true);
+    request.put(Constants.THRESHOLDS, List.of(60));
+
+    service.notificationUpsert(request, "token");
+
+    ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+    verify(cassandraOperation).updateRecord(anyString(), anyString(), captor.capture(), anyMap());
+    assertEquals(Map.of(60, false), captor.getValue().get(Constants.ALERT_THRESHOLDS_COL));
+  }
+
+  @Test
+  void notificationUpsert_doesNotReadConsumptionWhenNoThresholdIsAdded() {
+    mockPartner(100);
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(50, true, 75, true, 90, false)));
+    Map<String, Object> request = notificationRequest(true);
+    request.put(Constants.THRESHOLDS, List.of(50, 90));
+
+    ApiResponse response = service.notificationUpsert(request, "token");
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    assertEquals(Map.of(50, true, 90, false), auditRow().get(Constants.ALERT_THRESHOLDS_COL));
+    verify(cassandraOperation, never()).getRecordsByProperties(eq(Constants.KEYSPACE_SUNBIRD_COURSE),
+        eq(Constants.TABLE_USER_EXTERNAL_ENROLMENTS_COUNTER), anyMap(), anyList(), any());
+  }
+
+  @Test
   void notificationUpsert_rejectsNoThresholdsOrMoreThanMax() {
     Map<String, Object> request = notificationRequest(true);
     request.put(Constants.THRESHOLDS, List.of());

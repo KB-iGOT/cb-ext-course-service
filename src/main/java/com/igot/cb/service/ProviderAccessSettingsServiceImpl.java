@@ -254,7 +254,8 @@ public class ProviderAccessSettingsServiceImpl {
     }
     String partnerId = (String) request.get(Constants.PARTNER_ID);
     try {
-      if (!isValidPartner(readContentPartnerData(partnerId), partnerId, response)) {
+      Map<String, Object> partnerData = readContentPartnerData(partnerId);
+      if (!isValidPartner(partnerData, partnerId, response)) {
         return response;
       }
       Map<String, Object> settingsRow = readSettingsRow(partnerId);
@@ -264,7 +265,8 @@ public class ProviderAccessSettingsServiceImpl {
               toRecipients((List<?>) request.getOrDefault(Constants.RECIPIENTS, List.of()), settingsRow));
       Map<String, Object> updatedColumns = new HashMap<>();
       updatedColumns.put(Constants.NOTIFICATION_DATA, objectMapper.writeValueAsString(notificationData));
-      Map<Integer, Boolean> newSentFlags = newSentFlags(request.get(Constants.THRESHOLDS), settingsRow);
+      Map<Integer, Boolean> newSentFlags = newSentFlags(request.get(Constants.THRESHOLDS), settingsRow,
+              partnerId, overAllLimitOf(partnerData));
       if (!newSentFlags.isEmpty()) {
         updatedColumns.put(Constants.ALERT_THRESHOLDS_COL, newSentFlags);
       }
@@ -368,11 +370,14 @@ public class ProviderAccessSettingsServiceImpl {
   }
 
   /**
-   * The thresholds to save, each with its sent flag (kept for a threshold still on the list, false
-   * for an added one). Empty when thresholds are left out or the list is unchanged, so the column is
-   * not rewritten and a sent flag the enrolment service sets meanwhile is not overwritten.
+   * The thresholds to save, each with its sent flag: kept for a threshold still on the list; for an
+   * added one, whether the provider's consumption has already reached it, so a threshold added below
+   * the consumption is never emailed. Empty when thresholds are left out or the list is unchanged,
+   * so the column is not rewritten and a sent flag the enrolment service sets meanwhile is not
+   * overwritten.
    */
-  private Map<Integer, Boolean> newSentFlags(Object thresholds, Map<String, Object> settingsRow) {
+  private Map<Integer, Boolean> newSentFlags(Object thresholds, Map<String, Object> settingsRow,
+                                             String partnerId, long overAllLimit) {
     if (thresholds == null) {
       return Map.of();
     }
@@ -382,8 +387,12 @@ public class ProviderAccessSettingsServiceImpl {
     if (newThresholds.equals(sentFlags.keySet())) {
       return Map.of();
     }
+    long consumed = newThresholds.stream().anyMatch(threshold -> !sentFlags.containsKey(threshold))
+            ? readConsumption(partnerId, List.of()).total() : 0L;
     Map<Integer, Boolean> newSentFlags = new TreeMap<>();
-    newThresholds.forEach(threshold -> newSentFlags.put(threshold, Boolean.TRUE.equals(sentFlags.get(threshold))));
+    newThresholds.forEach(threshold -> newSentFlags.put(threshold, sentFlags.containsKey(threshold)
+            ? Boolean.TRUE.equals(sentFlags.get(threshold))
+            : overAllLimit > 0 && consumed * 100 >= threshold * overAllLimit));
     return newSentFlags;
   }
 

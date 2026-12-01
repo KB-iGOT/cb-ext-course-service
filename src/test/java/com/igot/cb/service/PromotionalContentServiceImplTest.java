@@ -23,6 +23,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.*;
+
+
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -559,7 +561,7 @@ class PromotionalContentServiceImplTest {
     }
 
     @Test
-    void testEvaluateAccessSettingRule_CriteriaValueNotInBitSet() {
+    void testEvaluateAccessSettingRule_CriteriaValueNotInBitmap() {
         Map<String, Integer> userProfile = Map.of("designation", 5);
         List<CachedAccessSettingRule> rules = createMockAccessRulesForNonMatchingTest();
         when(accessTokenValidator.fetchUserIdFromAccessToken(eq(AUTH_TOKEN), any(ApiResponse.class)))

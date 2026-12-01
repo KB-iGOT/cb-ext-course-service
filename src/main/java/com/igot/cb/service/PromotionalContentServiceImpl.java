@@ -98,7 +98,7 @@ public class PromotionalContentServiceImpl implements IPromotionalContentService
 
     /**
      * Processes user group details, generates UUIDs, and saves to database.
-     * Converts criteria to BitSets via migration service before storage.
+     * Converts criteria values to id lists via migration service before storage.
      *
      * @throws Exception if processing or database operation fails
      */

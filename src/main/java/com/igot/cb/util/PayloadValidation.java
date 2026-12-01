@@ -21,7 +21,13 @@ public class PayloadValidation {
          log.error("User group details are null or empty");
          return Constants.USER_GROUPDETAILS_ERR_VALIDATION_MSG;
     }
-    validateContentId(payload, errList);
+    // Check contentId
+    if (ObjectUtils.isEmpty(payload.get(Constants.CONTENT_ID)) ||
+        !(payload.get(Constants.CONTENT_ID) instanceof String) ||
+        StringUtils.isBlank((String) payload.get(Constants.CONTENT_ID))) {
+      errList.add("contentId");
+    }
+
     validateAccessControl(payload, errList);
 
     if (!errList.isEmpty()) {
@@ -30,65 +36,56 @@ public class PayloadValidation {
     return "";
   }
 
-  private void validateContentId(Map<String, Object> payload, List<String> errList) {
-    if (ObjectUtils.isEmpty(payload.get(Constants.CONTENT_ID)) ||
-        !(payload.get(Constants.CONTENT_ID) instanceof String) ||
-        StringUtils.isBlank((String) payload.get(Constants.CONTENT_ID))) {
-      errList.add("contentId");
-    }
-  }
-
-  @SuppressWarnings("unchecked")
   private void validateAccessControl(Map<String, Object> payload, List<String> errList) {
-    Object accessControlObj = payload.get(Constants.ACCESS_CONTROL);
-    if (ObjectUtils.isEmpty(accessControlObj) || !(accessControlObj instanceof Map)) {
+    if (!(payload.get(Constants.ACCESS_CONTROL) instanceof Map<?, ?> accessControl) || accessControl.isEmpty()) {
       errList.add(Constants.ACCESS_CONTROL);
       return;
     }
-    Map<String, Object> accessControl = (Map<String, Object>) accessControlObj;
-    Object userGroupsObj = accessControl.get(Constants.USER_GROUPS);
-    if (userGroupsObj instanceof List) {
-      List<?> userGroups = (List<?>) userGroupsObj;
-      for (int i = 0; i < userGroups.size(); i++) {
-        validateUserGroup(userGroups.get(i), i, errList);
+    if (!(accessControl.get(Constants.USER_GROUPS) instanceof List<?> userGroups)) {
+      return;
+    }
+    for (int i = 0; i < userGroups.size(); i++) {
+      if (userGroups.get(i) instanceof Map<?, ?> userGroup
+          && userGroup.get(Constants.USER_GROUP_CRITERIA_LIST) instanceof List<?> criteriaList) {
+        addInvalidCriteriaValues(criteriaList, i, errList);
       }
     }
   }
 
-  @SuppressWarnings("unchecked")
-  private void validateUserGroup(Object ugObj, int i, List<String> errList) {
-    if (!(ugObj instanceof Map)) {
-      return;
-    }
-    Map<String, Object> userGroup = (Map<String, Object>) ugObj;
-    Object criteriaListObj = userGroup.get(Constants.USER_GROUP_CRITERIA_LIST);
-    if (criteriaListObj instanceof List) {
-      List<?> criteriaList = (List<?>) criteriaListObj;
-      for (int j = 0; j < criteriaList.size(); j++) {
-        validateCriteria(criteriaList.get(j), i, j, errList);
+  private void addInvalidCriteriaValues(List<?> criteriaList, int groupIndex, List<String> errList) {
+    for (int j = 0; j < criteriaList.size(); j++) {
+      if (criteriaList.get(j) instanceof Map<?, ?> criteria
+          && !isValidCriteriaValue(criteria.get(Constants.CRITERIA_VALUE))) {
+        errList.add("userGroups[" + groupIndex + "].userGroupCriteriaList[" + j + "].criteriaValue");
       }
     }
   }
 
-  @SuppressWarnings("unchecked")
-  private void validateCriteria(Object criteriaObj, int i, int j, List<String> errList) {
-    if (!(criteriaObj instanceof Map)) {
-      return;
+  /**
+   * A criteria value is a non-empty list, a boolean or a string.
+   */
+  private boolean isValidCriteriaValue(Object criteriaValue) {
+    if (criteriaValue instanceof List<?> values) {
+      return !values.isEmpty();
     }
-    Map<String, Object> criteria = (Map<String, Object>) criteriaObj;
-    Object criteriaValueObj = criteria.get(Constants.CRITERIA_VALUE);
-    boolean isError = false;
-    if (criteriaValueObj == null) {
-      isError = true;
-    } else if (criteriaValueObj instanceof List<?> valueList) {
-      if (valueList.isEmpty()) {
-        isError = true;
-      }
-    } else if (!(criteriaValueObj instanceof Boolean) && !(criteriaValueObj instanceof String)) {
-      isError = true;
+    return criteriaValue instanceof Boolean || criteriaValue instanceof String;
+  }
+
+  public String validateProviderAccessControlPayload(Map<String, Object> payload) {
+    List<String> errList = new ArrayList<>();
+
+    if (MapUtils.isEmpty(payload)) {
+      log.error("Provider access settings payload is null or empty");
+      return Constants.USER_GROUPDETAILS_ERR_VALIDATION_MSG;
     }
-    if (isError) {
-      errList.add("userGroups[" + i + "].userGroupCriteriaList[" + j + "].criteriaValue");
+    if (!(payload.get(Constants.PARTNER_ID) instanceof String partnerId) || StringUtils.isBlank(partnerId)) {
+      errList.add(Constants.PARTNER_ID);
     }
+    validateAccessControl(payload, errList);
+
+    if (!errList.isEmpty()) {
+      return Constants.MSG_MISSING_OR_INVALID_FIELDS + errList;
+    }
+    return StringUtils.EMPTY;
   }
 }

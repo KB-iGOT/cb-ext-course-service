@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.util.*;
+
 import java.lang.reflect.Field;
 import java.time.LocalDate;
 
@@ -11,6 +12,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.cache.IdMapCacheMgr;
+import com.igot.cb.cassandra.CassandraOperation;
+import com.igot.cb.cbplan.service.CbPlanServiceV3;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,14 +24,36 @@ import org.springframework.http.HttpStatus;
 
 import com.igot.cb.cache.AccessSettingRuleCacheMgr;
 import com.igot.cb.cache.RedisCacheMgr;
+import com.igot.cb.cbplan.dto.CbPlanContentOccurrence;
+import com.igot.cb.model.ApiRequest;
 import com.igot.cb.model.ApiResponse;
 import com.igot.cb.model.CachedAccessSettingRule;
 import com.igot.cb.util.AccessTokenValidator;
 import com.igot.cb.util.Constants;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.lang.reflect.Method;
+import java.time.Instant;
+
 @ExtendWith(MockitoExtension.class)
 class CourseAccessServiceImplTest {
+
+    private static final String TEST_TOKEN = "testToken123";
+    private static final String PLAN_TYPE_AICBP = "AICBP";
+    private static final String PLAN_TYPE_MANDATORY = "Mandatory";
+    private static final String PLAN_TYPE_VOLUNTARY = "Voluntary";
+    private static final String CONTENT_ID_1 = "content1";
+    private static final String CONTENT_ID_2 = "content2";
+    private static final String CONTENT_ID_3 = "content3";
+    private static final String CONTENT_ID_4 = "content4";
+    private static final String PLAN_ID_1 = "plan1";
+    private static final String PLAN_ID_2 = "plan2";
+    private static final String PLAN_ID_3 = "plan3";
+    private static final String PLAN_ID_4 = "plan4";
+    private static final String METHOD_FETCH_CB_PLAN_DICTIONARY = "fetchCbPlanDictionary";
+    private static final String METHOD_EXTRACT_AI_CBP_CONTENT_IDS = "extractAiCbpContentIds";
+    private static final String METHOD_COLLECT_AI_CBP_CONTENT_IDS = "collectAiCbpContentIds";
+    private static final String METHOD_FILTER_NON_AI_CBP_CONTENT = "filterNonAiCbpContent";
 
     private CourseAccessServiceImpl courseAccessService;
     
@@ -57,12 +82,18 @@ class CourseAccessServiceImplTest {
     @Mock
     private IdMapCacheMgr idMapCacheMgr;
 
+    @Mock
+    private CassandraOperation cassandraOperation;
+
+    @Mock
+    private CbPlanServiceV3 cbPlanServiceV3;
+
     @BeforeEach
     void setUp() throws Exception {
         courseAccessService = new CourseAccessServiceImpl(
             mockAccessTokenValidator,
             mockUserProfileService,
-            mockAccessSettingRuleCacheMgr, contentInfoService, outboundRequestHandlerService, cbPlanLearnerServiceImpl, redisCacheMgr
+            mockAccessSettingRuleCacheMgr, contentInfoService, outboundRequestHandlerService, cbPlanLearnerServiceImpl, redisCacheMgr, cassandraOperation, cbPlanServiceV3
         );
 
         // Inject contentReadFields using reflection
@@ -165,7 +196,7 @@ class CourseAccessServiceImplTest {
         
         // Create a BitSet for criteria value
         BitSet criteriaValue = new BitSet();
-        criteriaValue.set(1); // Set bit 1 to true
+        criteriaValue.set(1); // Add id 1
         
         // Create the rule with proper BitSet in contextData
         Map<String, Object> contextData = new HashMap<>();
@@ -203,7 +234,7 @@ class CourseAccessServiceImplTest {
         
         // Create a BitSet for criteria value
         BitSet criteriaValue = new BitSet();
-        criteriaValue.set(1); // Set bit 1 to true to match user's cadre value
+        criteriaValue.set(1); // Add id 1 to match user's cadre value
         
         // Create the rule with proper BitSet in contextData
         Map<String, Object> contextData = new HashMap<>();
@@ -839,7 +870,7 @@ class CourseAccessServiceImplTest {
         ReflectionTestUtils.setField(courseAccessService, "objectMapper", objectMapper);
 
         ApiResponse result = courseAccessService.getPersonalContentInfo(testAuthToken);
-        
+
         assertNotNull(result);
     }
 
@@ -871,7 +902,7 @@ class CourseAccessServiceImplTest {
         ReflectionTestUtils.setField(courseAccessService, "objectMapper", objectMapper);
 
         ApiResponse result = courseAccessService.getPersonalContentInfo(testAuthToken);
-        
+
         assertNotNull(result);
     }
 
@@ -887,24 +918,24 @@ class CourseAccessServiceImplTest {
 
         when(mockAccessTokenValidator.fetchUserIdAndOrg(testAuthToken)).thenReturn(tokenData);
         when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
-        
+
         ApiResponse cbPlanResponse = new ApiResponse();
         Map<String, Object> cbPlanResult = new HashMap<>();
-        
+
         List<Map<String, Object>> plans = new ArrayList<>();
         Map<String, Object> plan1 = new HashMap<>();
         plan1.put(Constants.IS_APAR, true);
         plans.add(plan1);
-        
+
         Map<String, Object> plan2 = new HashMap<>();
         plan2.put(Constants.IS_APAR, false);
         plans.add(plan2);
-        
+
         cbPlanResult.put(Constants.CONTENT, plans);
         cbPlanResponse.setResult(cbPlanResult);
-        
+
         when(cbPlanLearnerServiceImpl.getCBPlanListForUser(orgId, userId, true)).thenReturn(cbPlanResponse);
-        
+
         ObjectMapper objectMapper = new ObjectMapper();
         ReflectionTestUtils.setField(courseAccessService, "objectMapper", objectMapper);
 
@@ -948,13 +979,13 @@ class CourseAccessServiceImplTest {
 
     @Test
     void testGetAssignedCoursesForUserByAdmin_NullRequest() {
-        ApiResponse response = courseAccessService.getAssignedCoursesForUserByAdmin("u1", null);
+        ApiResponse response = courseAccessService.getAssignedCoursesForUserByAdmin("u1", null, authToken);
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
     }
 
     @Test
     void testGetAssignedCoursesForUserByAdmin_MissingCourseCategory() {
-        ApiResponse response = courseAccessService.getAssignedCoursesForUserByAdmin("u1", Map.of("other", "x"));
+        ApiResponse response = courseAccessService.getAssignedCoursesForUserByAdmin("u1", Map.of("other", "x"), authToken);
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
     }
 
@@ -964,7 +995,7 @@ class CourseAccessServiceImplTest {
         when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), anyMap(), isNull()))
                 .thenReturn(Map.of(Constants.RESULT, Map.of(Constants.CONTENT, List.of())));
         ApiResponse response = courseAccessService.getAssignedCoursesForUserByAdmin("u1",
-                Map.of(Constants.COURSE_CATEGORY, "cat2"));
+                Map.of(Constants.COURSE_CATEGORY, "cat2"), authToken);
         assertEquals(HttpStatus.OK, response.getResponseCode());
         assertTrue(((List<?>) response.getResult().get(Constants.CONTENT)).isEmpty());
     }
@@ -978,7 +1009,7 @@ class CourseAccessServiceImplTest {
         when(mockAccessSettingRuleCacheMgr.getOrLoadAccessSettingRule(anyString(), anyString())).thenReturn(null);
         when(mockUserProfileService.getUserProfile("u1")).thenReturn(Map.of("cadre", 1));
         ApiResponse response = courseAccessService.getAssignedCoursesForUserByAdmin("u1",
-                Map.of(Constants.COURSE_CATEGORY, "cat3"));
+                Map.of(Constants.COURSE_CATEGORY, "cat3"), authToken);
         assertEquals(HttpStatus.OK, response.getResponseCode());
         assertTrue(((List<?>) response.getResult().get(Constants.CONTENT)).isEmpty());
     }
@@ -991,7 +1022,7 @@ class CourseAccessServiceImplTest {
                         Map.of(Constants.CONTENT, List.of(Map.of(Constants.IDENTIFIER, "C1")))));
         when(mockUserProfileService.getUserProfile("u1")).thenThrow(new RuntimeException("profile error"));
         ApiResponse response = courseAccessService.getAssignedCoursesForUserByAdmin("u1",
-                Map.of(Constants.COURSE_CATEGORY, "cat4"));
+                Map.of(Constants.COURSE_CATEGORY, "cat4"), authToken);
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
     }
 
@@ -1027,7 +1058,7 @@ class CourseAccessServiceImplTest {
         when(contentInfoService.readContent(eq("C1"), anyList())).thenReturn(contentDetails);
 
         ApiResponse response = courseAccessService.getAssignedCoursesForUserByAdmin(userId,
-                Map.of(Constants.COURSE_CATEGORY, Constants.COURSE_CATEGORY_COMPREHENSIVE_ASSESSMENT_PROGRAM));
+                Map.of(Constants.COURSE_CATEGORY, Constants.COURSE_CATEGORY_COMPREHENSIVE_ASSESSMENT_PROGRAM), authToken);
 
         assertEquals(HttpStatus.OK, response.getResponseCode());
         List<Map<String, Object>> content = (List<Map<String, Object>>) response.getResult().get(Constants.CONTENT);
@@ -1628,7 +1659,7 @@ class CourseAccessServiceImplTest {
         when(mockAccessSettingRuleCacheMgr.getOrLoadAccessSettingRule(anyString(), anyString())).thenReturn(rule);
         when(contentInfoService.readContent(eq("LP2"), anyList())).thenReturn(Map.of(Constants.IDENTIFIER, "LP2"));
         List<String> result = ReflectionTestUtils.invokeMethod(courseAccessService, "getAssignedCourseCount", "u2",
-                Constants.LEARNING_PATHWAY);
+                Constants.LEARNING_PATHWAY, authToken);
         assertEquals(1, result.size());
         assertEquals("LP2", result.get(0));
     }
@@ -1639,7 +1670,7 @@ class CourseAccessServiceImplTest {
         when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), anyMap(), isNull()))
                 .thenThrow(new RuntimeException("boom"));
         List<String> result = ReflectionTestUtils.invokeMethod(courseAccessService, "getAssignedCourseCount", "u3",
-                Constants.LEARNING_PATHWAY);
+                Constants.LEARNING_PATHWAY, authToken);
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -1650,7 +1681,7 @@ class CourseAccessServiceImplTest {
         when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), anyMap(), isNull()))
                 .thenReturn(Map.of(Constants.RESULT, Map.of(Constants.CONTENT, List.of())));
         List<String> result = ReflectionTestUtils.invokeMethod(courseAccessService,
-                "getFilteredCaProgramIdentifiers", "u1", Map.of());
+                "getFilteredCaProgramIdentifiers", "u1", authToken, Map.of());
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -1693,7 +1724,7 @@ class CourseAccessServiceImplTest {
         when(contentInfoService.readContent(eq("CAP2"), anyList())).thenReturn(content2);
 
         List<String> result = ReflectionTestUtils.invokeMethod(courseAccessService,
-                "getFilteredCaProgramIdentifiers", "u2", Collections.emptyMap());
+                "getFilteredCaProgramIdentifiers", "u2", authToken, Collections.emptyMap());
 
         assertEquals(1, result.size());
         assertEquals("CAP1", result.get(0));
@@ -2223,9 +2254,9 @@ class CourseAccessServiceImplTest {
     @Test
     void testGetAssignedCourseCount_ResponseNull() {
         CourseAccessServiceImpl spyService = spy(courseAccessService);
-        doReturn(null).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap());
+        doReturn(null).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap(), anyString());
         List<String> result = ReflectionTestUtils.invokeMethod(spyService, "getAssignedCourseCount", "uSpy1",
-                Constants.LEARNING_PATHWAY);
+                Constants.LEARNING_PATHWAY, authToken);
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -2235,9 +2266,9 @@ class CourseAccessServiceImplTest {
         CourseAccessServiceImpl spyService = spy(courseAccessService);
         ApiResponse resp = new ApiResponse();
         resp.setResult(null);
-        doReturn(resp).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap());
+        doReturn(resp).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap(), anyString());
         List<String> result = ReflectionTestUtils.invokeMethod(spyService, "getAssignedCourseCount", "uSpy2",
-                Constants.LEARNING_PATHWAY);
+                Constants.LEARNING_PATHWAY, authToken);
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -2245,9 +2276,9 @@ class CourseAccessServiceImplTest {
     @Test
     void testGetAssignedCourseCount_UnderlyingMethodThrows() {
         CourseAccessServiceImpl spyService = spy(courseAccessService);
-        doThrow(new RuntimeException("boom")).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap());
+        doThrow(new RuntimeException("boom")).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap(), anyString());
         List<String> result = ReflectionTestUtils.invokeMethod(spyService, "getAssignedCourseCount", "uSpy3",
-                Constants.LEARNING_PATHWAY);
+                Constants.LEARNING_PATHWAY, authToken);
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -2255,9 +2286,9 @@ class CourseAccessServiceImplTest {
     @Test
     void testGetFilteredCaProgramIdentifiers_ResponseNull() {
         CourseAccessServiceImpl spyService = spy(courseAccessService);
-        doReturn(null).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap());
+        doReturn(null).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap(), anyString());
         List<String> result = ReflectionTestUtils.invokeMethod(spyService,
-                "getFilteredCaProgramIdentifiers", "uSpy4", Map.of());
+                "getFilteredCaProgramIdentifiers", "uSpy4", authToken, Map.of());
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -2267,9 +2298,9 @@ class CourseAccessServiceImplTest {
         CourseAccessServiceImpl spyService = spy(courseAccessService);
         ApiResponse resp = new ApiResponse();
         resp.setResult(null);
-        doReturn(resp).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap());
+        doReturn(resp).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap(), anyString());
         List<String> result = ReflectionTestUtils.invokeMethod(spyService,
-                "getFilteredCaProgramIdentifiers", "uSpy5", Map.of());
+                "getFilteredCaProgramIdentifiers", "uSpy5", authToken, Map.of());
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -2277,9 +2308,9 @@ class CourseAccessServiceImplTest {
     @Test
     void testGetFilteredCaProgramIdentifiers_UnderlyingMethodThrows() {
         CourseAccessServiceImpl spyService = spy(courseAccessService);
-        doThrow(new RuntimeException("boom")).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap());
+        doThrow(new RuntimeException("boom")).when(spyService).getAssignedCoursesForUserByAdmin(anyString(), anyMap(), anyString());
         List<String> result = ReflectionTestUtils.invokeMethod(spyService,
-                "getFilteredCaProgramIdentifiers", "uSpy6", Map.of());
+                "getFilteredCaProgramIdentifiers", "uSpy6", authToken, Map.of());
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
@@ -2469,6 +2500,230 @@ class CourseAccessServiceImplTest {
                 "getModeratedCourseIdentifiers", "orgPending", userProfileDetails);
         assertNotNull(result);
         assertEquals(List.of(), result.get("identifiers"));
+    }
+
+    @Test
+    void testFetchCbPlanDictionary_CreatesCorrectApiRequest() throws ReflectiveOperationException {
+        ApiResponse expectedResponse = new ApiResponse();
+        Map<String, Object> result = new HashMap<>();
+        result.put(Constants.RESPONSE_KEY_APAR_CONTENT_LIST, new HashMap<>());
+        expectedResponse.setResult(result);
+        when(cbPlanServiceV3.getCBPlanDictionaryForUser(any(ApiRequest.class), eq(TEST_TOKEN)))
+                .thenReturn(expectedResponse);
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_FETCH_CB_PLAN_DICTIONARY, String.class);
+        method.setAccessible(true);
+        ApiResponse response = (ApiResponse) method.invoke(courseAccessService, TEST_TOKEN);
+        assertNotNull(response);
+        assertEquals(expectedResponse, response);
+        verify(cbPlanServiceV3).getCBPlanDictionaryForUser(any(ApiRequest.class), eq(TEST_TOKEN));
+    }
+
+    @Test
+    void testExtractAiCbpContentIds_BothListsHaveAiCbpContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> aparList = new HashMap<>();
+        aparList.put(CONTENT_ID_1, List.of(new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_AICBP)));
+        aparList.put(CONTENT_ID_2, List.of(new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, PLAN_TYPE_MANDATORY)));
+        Map<String, List<CbPlanContentOccurrence>> nonAparList = new HashMap<>();
+        nonAparList.put(CONTENT_ID_3, List.of(new CbPlanContentOccurrence(PLAN_ID_3, Instant.EPOCH, PLAN_TYPE_AICBP)));
+        nonAparList.put(CONTENT_ID_4, List.of(new CbPlanContentOccurrence(PLAN_ID_4, Instant.EPOCH, PLAN_TYPE_VOLUNTARY)));
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_EXTRACT_AI_CBP_CONTENT_IDS,
+                Map.class, Map.class);
+        method.setAccessible(true);
+        Set<String> aiCbpIds = (Set<String>) method.invoke(courseAccessService, aparList, nonAparList);
+        assertEquals(2, aiCbpIds.size());
+        assertTrue(aiCbpIds.contains(CONTENT_ID_1));
+        assertTrue(aiCbpIds.contains(CONTENT_ID_3));
+        assertFalse(aiCbpIds.contains(CONTENT_ID_2));
+        assertFalse(aiCbpIds.contains(CONTENT_ID_4));
+    }
+
+    @Test
+    void testExtractAiCbpContentIds_OnlyAparHasAiCbpContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> aparList = new HashMap<>();
+        aparList.put(CONTENT_ID_1, List.of(new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_AICBP)));
+        Map<String, List<CbPlanContentOccurrence>> nonAparList = new HashMap<>();
+        nonAparList.put(CONTENT_ID_2, List.of(new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, PLAN_TYPE_MANDATORY)));
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_EXTRACT_AI_CBP_CONTENT_IDS,
+                Map.class, Map.class);
+        method.setAccessible(true);
+        Set<String> aiCbpIds = (Set<String>) method.invoke(courseAccessService, aparList, nonAparList);
+        assertEquals(1, aiCbpIds.size());
+        assertTrue(aiCbpIds.contains(CONTENT_ID_1));
+    }
+
+    @Test
+    void testExtractAiCbpContentIds_NullLists() throws ReflectiveOperationException {
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_EXTRACT_AI_CBP_CONTENT_IDS,
+                Map.class, Map.class);
+        method.setAccessible(true);
+        Set<String> aiCbpIds = (Set<String>) method.invoke(courseAccessService, null, null);
+        assertNotNull(aiCbpIds);
+        assertTrue(aiCbpIds.isEmpty());
+    }
+
+    @Test
+    void testExtractAiCbpContentIds_EmptyLists() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> aparList = new HashMap<>();
+        Map<String, List<CbPlanContentOccurrence>> nonAparList = new HashMap<>();
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_EXTRACT_AI_CBP_CONTENT_IDS,
+                Map.class, Map.class);
+        method.setAccessible(true);
+        Set<String> aiCbpIds = (Set<String>) method.invoke(courseAccessService, aparList, nonAparList);
+        assertNotNull(aiCbpIds);
+        assertTrue(aiCbpIds.isEmpty());
+    }
+
+    @Test
+    void testExtractAiCbpContentIds_MixedPlanTypesInSameContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> aparList = new HashMap<>();
+        aparList.put(CONTENT_ID_1, List.of(
+                new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_MANDATORY),
+                new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, PLAN_TYPE_AICBP)
+        ));
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_EXTRACT_AI_CBP_CONTENT_IDS,
+                Map.class, Map.class);
+        method.setAccessible(true);
+        Set<String> aiCbpIds = (Set<String>) method.invoke(courseAccessService, aparList, null);
+        assertEquals(1, aiCbpIds.size());
+        assertTrue(aiCbpIds.contains(CONTENT_ID_1));
+    }
+
+    @Test
+    void testCollectAiCbpContentIds_NullContentList() throws ReflectiveOperationException {
+        Set<String> aiCbpIds = new HashSet<>();
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_COLLECT_AI_CBP_CONTENT_IDS,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        method.invoke(courseAccessService, null, aiCbpIds);
+        assertTrue(aiCbpIds.isEmpty());
+    }
+
+    @Test
+    void testCollectAiCbpContentIds_EmptyContentList() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> contentList = new HashMap<>();
+        Set<String> aiCbpIds = new HashSet<>();
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_COLLECT_AI_CBP_CONTENT_IDS,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        method.invoke(courseAccessService, contentList, aiCbpIds);
+        assertTrue(aiCbpIds.isEmpty());
+    }
+
+    @Test
+    void testCollectAiCbpContentIds_WithAiCbpContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> contentList = new HashMap<>();
+        contentList.put(CONTENT_ID_1, List.of(new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_AICBP)));
+        contentList.put(CONTENT_ID_2, List.of(new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, "aicbp")));
+        Set<String> aiCbpIds = new HashSet<>();
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_COLLECT_AI_CBP_CONTENT_IDS,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        method.invoke(courseAccessService, contentList, aiCbpIds);
+        assertEquals(2, aiCbpIds.size());
+        assertTrue(aiCbpIds.contains(CONTENT_ID_1));
+        assertTrue(aiCbpIds.contains(CONTENT_ID_2));
+    }
+
+    @Test
+    void testCollectAiCbpContentIds_WithNonAiCbpContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> contentList = new HashMap<>();
+        contentList.put(CONTENT_ID_1, List.of(new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_MANDATORY)));
+        contentList.put(CONTENT_ID_2, List.of(new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, PLAN_TYPE_VOLUNTARY)));
+        Set<String> aiCbpIds = new HashSet<>();
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_COLLECT_AI_CBP_CONTENT_IDS,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        method.invoke(courseAccessService, contentList, aiCbpIds);
+        assertTrue(aiCbpIds.isEmpty());
+    }
+
+    @Test
+    void testCollectAiCbpContentIds_WithMixedContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> contentList = new HashMap<>();
+        contentList.put(CONTENT_ID_1, List.of(new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_AICBP)));
+        contentList.put(CONTENT_ID_2, List.of(new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, PLAN_TYPE_MANDATORY)));
+        contentList.put(CONTENT_ID_3, List.of(
+                new CbPlanContentOccurrence(PLAN_ID_3, Instant.EPOCH, PLAN_TYPE_VOLUNTARY),
+                new CbPlanContentOccurrence(PLAN_ID_4, Instant.EPOCH, PLAN_TYPE_AICBP)
+        ));
+        Set<String> aiCbpIds = new HashSet<>();
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_COLLECT_AI_CBP_CONTENT_IDS,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        method.invoke(courseAccessService, contentList, aiCbpIds);
+        assertEquals(2, aiCbpIds.size());
+        assertTrue(aiCbpIds.contains(CONTENT_ID_1));
+        assertTrue(aiCbpIds.contains(CONTENT_ID_3));
+        assertFalse(aiCbpIds.contains(CONTENT_ID_2));
+    }
+
+    @Test
+    void testFilterNonAiCbpContent_NullContentList() throws ReflectiveOperationException {
+        Set<String> aiCbpIds = Set.of(CONTENT_ID_1);
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_FILTER_NON_AI_CBP_CONTENT,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        List<String> filtered = (List<String>) method.invoke(courseAccessService, null, aiCbpIds);
+        assertNotNull(filtered);
+        assertTrue(filtered.isEmpty());
+    }
+
+    @Test
+    void testFilterNonAiCbpContent_EmptyContentList() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> contentList = new HashMap<>();
+        Set<String> aiCbpIds = Set.of(CONTENT_ID_1);
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_FILTER_NON_AI_CBP_CONTENT,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        List<String> filtered = (List<String>) method.invoke(courseAccessService, contentList, aiCbpIds);
+        assertNotNull(filtered);
+        assertTrue(filtered.isEmpty());
+    }
+
+    @Test
+    void testFilterNonAiCbpContent_AllAiCbpContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> contentList = new HashMap<>();
+        contentList.put(CONTENT_ID_1, List.of(new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_AICBP)));
+        contentList.put(CONTENT_ID_2, List.of(new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, PLAN_TYPE_AICBP)));
+        Set<String> aiCbpIds = Set.of(CONTENT_ID_1, CONTENT_ID_2);
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_FILTER_NON_AI_CBP_CONTENT,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        List<String> filtered = (List<String>) method.invoke(courseAccessService, contentList, aiCbpIds);
+        assertNotNull(filtered);
+        assertTrue(filtered.isEmpty());
+    }
+
+    @Test
+    void testFilterNonAiCbpContent_NoAiCbpContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> contentList = new HashMap<>();
+        contentList.put(CONTENT_ID_1, List.of(new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_MANDATORY)));
+        contentList.put(CONTENT_ID_2, List.of(new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, PLAN_TYPE_VOLUNTARY)));
+        Set<String> aiCbpIds = Set.of();
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_FILTER_NON_AI_CBP_CONTENT,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        List<String> filtered = (List<String>) method.invoke(courseAccessService, contentList, aiCbpIds);
+        assertEquals(2, filtered.size());
+        assertTrue(filtered.contains(CONTENT_ID_1));
+        assertTrue(filtered.contains(CONTENT_ID_2));
+    }
+
+    @Test
+    void testFilterNonAiCbpContent_MixedContent() throws ReflectiveOperationException {
+        Map<String, List<CbPlanContentOccurrence>> contentList = new HashMap<>();
+        contentList.put(CONTENT_ID_1, List.of(new CbPlanContentOccurrence(PLAN_ID_1, Instant.EPOCH, PLAN_TYPE_AICBP)));
+        contentList.put(CONTENT_ID_2, List.of(new CbPlanContentOccurrence(PLAN_ID_2, Instant.EPOCH, PLAN_TYPE_MANDATORY)));
+        contentList.put(CONTENT_ID_3, List.of(new CbPlanContentOccurrence(PLAN_ID_3, Instant.EPOCH, PLAN_TYPE_VOLUNTARY)));
+        Set<String> aiCbpIds = Set.of(CONTENT_ID_1);
+        Method method = CourseAccessServiceImpl.class.getDeclaredMethod(METHOD_FILTER_NON_AI_CBP_CONTENT,
+                Map.class, Set.class);
+        method.setAccessible(true);
+        List<String> filtered = (List<String>) method.invoke(courseAccessService, contentList, aiCbpIds);
+        assertEquals(2, filtered.size());
+        assertTrue(filtered.contains(CONTENT_ID_2));
+        assertTrue(filtered.contains(CONTENT_ID_3));
+        assertFalse(filtered.contains(CONTENT_ID_1));
     }
 
 }

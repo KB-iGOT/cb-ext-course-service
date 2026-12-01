@@ -4,10 +4,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.util.*;
+
 import java.lang.reflect.Field;
 import java.util.function.Consumer;
 
-import com.github.benmanes.caffeine.cache.Cache;
 import com.igot.cb.cassandra.CassandraOperation;
 import com.igot.cb.model.CachedAccessSettingRule;
 
@@ -47,8 +47,12 @@ class AccessSettingRuleCacheMgrTest {
             Field ttlField = AccessSettingRuleCacheMgr.class.getDeclaredField("ttlMinutes");
             ttlField.setAccessible(true);
             ttlField.setInt(cacheMgr, 10);
+
+            Field maxSizeField = AccessSettingRuleCacheMgr.class.getDeclaredField("maxCacheSize");
+            maxSizeField.setAccessible(true);
+            maxSizeField.setInt(cacheMgr, 5000);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to set ttlMinutes in test", e);
+            throw new RuntimeException("Failed to set cache configuration in test", e);
         }
         try {
             var method = AccessSettingRuleCacheMgr.class.getDeclaredMethod("initCache");
@@ -307,9 +311,9 @@ class AccessSettingRuleCacheMgrTest {
     @Test
     void testCreateBitSetForAttribute() {
         Collection<Integer> values = Arrays.asList(1, 3, 5);
-        
+
         BitSet result = cacheMgr.createBitSetForAttribute(values);
-        
+
         assertTrue(result.get(1));
         assertTrue(result.get(3));
         assertTrue(result.get(5));
@@ -318,26 +322,84 @@ class AccessSettingRuleCacheMgrTest {
     }
 
     @Test
-    void testGetOrLoadAccessSettingRule_cacheHit() {
-        // Use reflection to insert an entry into the Caffeine cache
-        CachedAccessSettingRule rule = new CachedAccessSettingRule("do_123", "Course", "{}", false);
+    void testCreateBitSetForAttribute_withLargeAndNegativeValues() {
+        // Valid values, negative value, and large out-of-bounds value (e.g. 1145607574)
+        List<Integer> values = List.of(1, 5, -1, 1145607574, 2000000000);
+        BitSet bitSet = cacheMgr.createBitSetForAttribute(values);
 
-        try {
-            Field field = AccessSettingRuleCacheMgr.class.getDeclaredField("accessSettingsCache");
-            field.setAccessible(true);
-            Cache<String, CachedAccessSettingRule> cache =
-                (Cache<String, CachedAccessSettingRule>) field.get(cacheMgr);
-            cache.put("do_123|Course", rule);
-        } catch (Exception e) {
-            fail("Reflection failed: " + e.getMessage());
+        assertNotNull(bitSet);
+        assertTrue(bitSet.get(1));
+        assertTrue(bitSet.get(5));
+        assertFalse(bitSet.get(0));
+        assertFalse(bitSet.get(2));
+        // Verify large values were skipped without throwing OOM
+        assertEquals(2, bitSet.cardinality());
+    }
+
+    @Test
+    void testProcessContextData_withLargeValues_skipsSafely() throws Exception {
+        String ruleWithLargeValues = """
+        {
+          "accessControlId": {
+            "version": 1,
+            "userGroups": [
+              {
+                "userGroupId": "group-123",
+                "userGroupName": "Test Group",
+                "userGroupCriteriaList": [
+                  {
+                    "criteriaKey": "designation",
+                    "criteriaValue": [1, 2, "1145607574", -5, "invalid_number"]
+                  }
+                ]
+              }
+            ]
+          }
         }
+        """;
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        Map<String, Object> contextData = mapper.readValue(ruleWithLargeValues, new com.fasterxml.jackson.core.type.TypeReference<>() {});
 
+        var method = AccessSettingRuleCacheMgr.class.getDeclaredMethod("processContextData", String.class, Map.class);
+        method.setAccessible(true);
+        assertDoesNotThrow(() -> method.invoke(cacheMgr, "do_123|Course", contextData));
+
+        Map<String, Object> accessControlId = (Map<String, Object>) contextData.get("accessControlId");
+        List<Map<String, Object>> userGroups = (List<Map<String, Object>>) accessControlId.get("userGroups");
+        List<Map<String, Object>> criteriaList = (List<Map<String, Object>>) userGroups.get(0).get("userGroupCriteriaList");
+        BitSet bitSet = (BitSet) criteriaList.get(0).get("criteriaValue");
+
+        assertNotNull(bitSet);
+        assertTrue(bitSet.get(1));
+        assertTrue(bitSet.get(2));
+        assertEquals(2, bitSet.cardinality());
+    }
+
+    @Test
+    void testGetOrLoadAccessSettingRule_cacheHit() {
+        // Mock Cassandra to return a valid record as fallback
+        Map<String, Object> cassRecord = new HashMap<>();
+        cassRecord.put(Constants.CONTEXT_ID_KEY, "do_123");
+        cassRecord.put(Constants.CONTEXT_ID_TYPE, "Course");
+        cassRecord.put(Constants.CONTEXT_DATA_KEY, "{}");
+        cassRecord.put(Constants.IS_ARCHIVED, false);
+        when(cassandraOperation.getRecordsByProperties(
+                anyString(), anyString(), any(), any(), any()))
+                .thenReturn(List.of(cassRecord));
+
+        // Pre-load cache by calling the method once
+        CachedAccessSettingRule firstCall = cacheMgr.getOrLoadAccessSettingRule("do_123", "Course");
+        assertNotNull(firstCall, "First call should load from Cassandra");
+        verify(cassandraOperation, times(1)).getRecordsByProperties(anyString(), anyString(), any(), any(), any());
+
+        // Second call should hit cache
         CachedAccessSettingRule result = cacheMgr.getOrLoadAccessSettingRule("do_123", "Course");
 
-        assertNotNull(result);
+        assertNotNull(result, "Second call should return cached entry");
         assertEquals("do_123", result.getContextId());
         assertEquals("Course", result.getContextIdType());
-        verifyNoInteractions(cassandraOperation);
+        // Verify Cassandra was only called once (from first call)
+        verify(cassandraOperation, times(1)).getRecordsByProperties(anyString(), anyString(), any(), any(), any());
     }
 
     @Test
@@ -396,60 +458,6 @@ class AccessSettingRuleCacheMgrTest {
                 cacheMgr.getOrLoadAccessSettingRule("do_500", "Course");
 
         assertNull(result);
-    }
-
-    @Test
-    void testCreateBitSetForAttribute_withLargeAndNegativeValues() {
-        // Valid values, negative value, and large out-of-bounds value (e.g. 1145607574)
-        List<Integer> values = List.of(1, 5, -1, 1145607574, 2000000000);
-        BitSet bitSet = cacheMgr.createBitSetForAttribute(values);
-
-        assertNotNull(bitSet);
-        assertTrue(bitSet.get(1));
-        assertTrue(bitSet.get(5));
-        assertFalse(bitSet.get(0));
-        assertFalse(bitSet.get(2));
-        // Verify large values were skipped without throwing OOM
-        assertEquals(2, bitSet.cardinality());
-    }
-
-    @Test
-    void testProcessContextData_withLargeValues_skipsSafely() throws Exception {
-        String ruleWithLargeValues = """
-        {
-          "accessControlId": {
-            "version": 1,
-            "userGroups": [
-              {
-                "userGroupId": "group-123",
-                "userGroupName": "Test Group",
-                "userGroupCriteriaList": [
-                  {
-                    "criteriaKey": "designation",
-                    "criteriaValue": [1, 2, "1145607574", -5, "invalid_number"]
-                  }
-                ]
-              }
-            ]
-          }
-        }
-        """;
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        Map<String, Object> contextData = mapper.readValue(ruleWithLargeValues, new com.fasterxml.jackson.core.type.TypeReference<>() {});
-
-        var method = AccessSettingRuleCacheMgr.class.getDeclaredMethod("processContextData", String.class, Map.class);
-        method.setAccessible(true);
-        assertDoesNotThrow(() -> method.invoke(cacheMgr, "do_123|Course", contextData));
-
-        Map<String, Object> accessControlId = (Map<String, Object>) contextData.get("accessControlId");
-        List<Map<String, Object>> userGroups = (List<Map<String, Object>>) accessControlId.get("userGroups");
-        List<Map<String, Object>> criteriaList = (List<Map<String, Object>>) userGroups.get(0).get("userGroupCriteriaList");
-        BitSet bitSet = (BitSet) criteriaList.get(0).get("criteriaValue");
-
-        assertNotNull(bitSet);
-        assertTrue(bitSet.get(1));
-        assertTrue(bitSet.get(2));
-        assertEquals(2, bitSet.cardinality());
     }
 
     @SuppressWarnings("unchecked")

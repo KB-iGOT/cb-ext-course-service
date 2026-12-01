@@ -350,7 +350,7 @@ public class AccessSettingMigrationServiceImpl {
 
     /**
      * Creates a BitSet for the given attribute values.
-     * 
+     *
      * @param attributeValues Collection of Integer values representing the
      *                        attribute.
      * @return BitSet representing the attribute values.

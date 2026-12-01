@@ -192,12 +192,12 @@ class CbPlanLearnerServiceImplTest {
     @Test
     void testParseContextData_ValidJson() throws Exception {
         String jsonData = "{\"accessControl\":{\"userGroups\":[]}}";
-        
-        Method parseMethod = CbPlanLearnerServiceImpl.class.getDeclaredMethod("parseContextData", Object.class);
+
+        Method parseMethod = CbPlanLearnerServiceImpl.class.getDeclaredMethod("parseContextData", Object.class, Object.class);
         parseMethod.setAccessible(true);
-        
-        Map<String, Object> result = (Map<String, Object>) parseMethod.invoke(service, jsonData);
-        
+
+        Map<String, Object> result = (Map<String, Object>) parseMethod.invoke(service, jsonData, null);
+
         assertNotNull(result);
         assertTrue(result.containsKey("accessControl"));
     }
@@ -205,24 +205,24 @@ class CbPlanLearnerServiceImplTest {
     @Test
     void testParseContextData_InvalidJson() throws Exception {
         String invalidJson = "invalid json";
-        
-        Method parseMethod = CbPlanLearnerServiceImpl.class.getDeclaredMethod("parseContextData", Object.class);
+
+        Method parseMethod = CbPlanLearnerServiceImpl.class.getDeclaredMethod("parseContextData", Object.class, Object.class);
         parseMethod.setAccessible(true);
-        
-        Map<String, Object> result = (Map<String, Object>) parseMethod.invoke(service, invalidJson);
-        
+
+        Map<String, Object> result = (Map<String, Object>) parseMethod.invoke(service, invalidJson, null);
+
         assertTrue(result.isEmpty());
     }
 
     @Test
     void testParseContextData_NonStringInput() throws Exception {
         Integer nonStringInput = 123;
-        
-        Method parseMethod = CbPlanLearnerServiceImpl.class.getDeclaredMethod("parseContextData", Object.class);
+
+        Method parseMethod = CbPlanLearnerServiceImpl.class.getDeclaredMethod("parseContextData", Object.class, Object.class);
         parseMethod.setAccessible(true);
-        
-        Map<String, Object> result = (Map<String, Object>) parseMethod.invoke(service, nonStringInput);
-        
+
+        Map<String, Object> result = (Map<String, Object>) parseMethod.invoke(service, nonStringInput, null);
+
         assertTrue(result.isEmpty());
     }
 

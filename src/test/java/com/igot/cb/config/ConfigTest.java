@@ -10,6 +10,8 @@ import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 import redis.clients.jedis.JedisPool;
 
+import com.igot.cb.common.ServerProperties;
+import com.igot.cb.util.CbExtServerProperties;
 import com.igot.cb.util.Constants;
 import com.igot.cb.util.PropertiesCache;
 
@@ -62,7 +64,7 @@ class ConfigTest {
             when(mockCache.getProperty(Constants.REDIS_HOST)).thenReturn("localhost");
             when(mockCache.getProperty(Constants.REDIS_PORT)).thenReturn("6379");
 
-            RedisConfig redisConfig = new RedisConfig();
+            RedisConfig redisConfig = new RedisConfig(mock(ServerProperties.class), mock(CbExtServerProperties.class));
             JedisPool jedisPool = redisConfig.jedisPool();
 
             assertNotNull(jedisPool);

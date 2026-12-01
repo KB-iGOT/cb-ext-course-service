@@ -149,4 +149,59 @@ class CbExtServerPropertiesTest {
         assertEquals("http://domain-host", properties.getDomainHost());
         assertEquals(250, properties.getExternalTrainingBatchSize());
     }
+
+    @Test
+    void testRedisEndpointGettersAndSetters() {
+        CbExtServerProperties properties = new CbExtServerProperties();
+
+        properties.setCbPlanRedisHost("cbplan-redis");
+        properties.setCbPlanRedisPort(6380);
+        properties.setCbPlanRedisDbIndex(1);
+        properties.setUserProfileRedisHost("userprofile-redis");
+        properties.setUserProfileRedisPort(6381);
+        properties.setUserProfileRedisDbIndex(2);
+        properties.setExtContentRedisHost("extcontent-redis");
+        properties.setExtContentRedisPort(6382);
+        properties.setExtContentRedisDbIndex(3);
+
+        assertEquals("cbplan-redis", properties.getCbPlanRedisHost());
+        assertEquals(6380, properties.getCbPlanRedisPort());
+        assertEquals(1, properties.getCbPlanRedisDbIndex());
+        assertEquals("userprofile-redis", properties.getUserProfileRedisHost());
+        assertEquals(6381, properties.getUserProfileRedisPort());
+        assertEquals(2, properties.getUserProfileRedisDbIndex());
+        assertEquals("extcontent-redis", properties.getExtContentRedisHost());
+        assertEquals(6382, properties.getExtContentRedisPort());
+        assertEquals(3, properties.getExtContentRedisDbIndex());
+    }
+
+    @Test
+    void testProviderAccessSettingsProperties() {
+        CbExtServerProperties properties = new CbExtServerProperties();
+
+        properties.setCbPoresServiceHost("http://pores");
+        properties.setContentPartnerReadEndPoint("/contentpartner/v1/read/");
+        properties.setProviderAccessSettingsMaxUserGroups(5);
+        properties.setProviderAccessSettingsMaxCriteriaValues(500);
+        properties.setProviderAccessSettingsLimitedCriteriaKeys("user,rootorgid");
+        properties.setProviderAccessSettingsAllowedCriteriaKeys("user,rootorgid,group");
+        properties.setProviderLicenceAlertThresholds("50,100");
+        properties.setProviderLicenceAlertMaxRecipients(100);
+        properties.setProviderLicenceAlertMaxThresholds(5);
+        properties.setProviderLicenceAlertEmailRegex("^.+@.+$");
+
+        assertEquals("http://pores", properties.getCbPoresServiceHost());
+        assertEquals("/contentpartner/v1/read/", properties.getContentPartnerReadEndPoint());
+        assertEquals(5, properties.getProviderAccessSettingsMaxUserGroups());
+        assertEquals(500, properties.getProviderAccessSettingsMaxCriteriaValues());
+        assertEquals(List.of("user", "rootorgid"), properties.getProviderAccessSettingsLimitedCriteriaKeysList());
+        assertEquals(List.of("user", "rootorgid", "group"), properties.getProviderAccessSettingsAllowedCriteriaKeysList());
+        assertEquals(List.of("50", "100"), properties.getProviderLicenceAlertThresholdsList());
+        assertEquals(100, properties.getProviderLicenceAlertMaxRecipients());
+        assertEquals(5, properties.getProviderLicenceAlertMaxThresholds());
+        assertEquals("^.+@.+$", properties.getProviderLicenceAlertEmailRegex());
+        assertEquals("user,rootorgid", properties.getProviderAccessSettingsLimitedCriteriaKeys());
+        assertEquals("user,rootorgid,group", properties.getProviderAccessSettingsAllowedCriteriaKeys());
+        assertEquals("50,100", properties.getProviderLicenceAlertThresholds());
+    }
 }

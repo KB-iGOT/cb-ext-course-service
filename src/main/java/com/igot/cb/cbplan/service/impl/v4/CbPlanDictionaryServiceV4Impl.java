@@ -1292,7 +1292,7 @@ public class CbPlanDictionaryServiceV4Impl {
             }
             Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
             Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-            buildPlanPartitions(activePlans, evaluationProfile, aparPlanMap, nonAparPlanMap);
+            buildPlanPartitions(activePlans, evaluationProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
             Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
             Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
             enrichOrgDetails(aparPlanMap, orgDetailsMap);
@@ -1400,7 +1400,7 @@ public class CbPlanDictionaryServiceV4Impl {
         }
         Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
         Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-        buildPlanPartitions(prevPlans, evaluationProfile, aparPlanMap, nonAparPlanMap);
+        buildPlanPartitions(prevPlans, evaluationProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
         Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
         Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
         enrichOrgDetails(aparPlanMap, orgDetailsMap);

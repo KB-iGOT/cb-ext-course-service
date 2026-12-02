@@ -1270,7 +1270,7 @@ public class CbPlanDictionaryServiceV4Impl {
                 log.info("getCBPlanDictionaryForPreviousPosting: No active plans - userId={}, planYear={}", userId, planYear);
                 if (StringUtils.isNotBlank(requestedPlanYear)) {
                     response.getResult().put(planYear, buildYearResult(new LinkedHashMap<>(), new LinkedHashMap<>()));
-                    fetchAndAppendPreviousYearForPosting(response, evaluationProfile,
+                    fetchAndAppendPreviousYearForPosting(response, evaluationProfile, requestData,
                             CbPlanYearUtil.resolvePreviousYear(planYear));
                     response.setParams(new ApiRespParam());
                     response.getParams().setStatus(Constants.SUCCESS);
@@ -1282,7 +1282,7 @@ public class CbPlanDictionaryServiceV4Impl {
             }
             Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
             Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-            buildPlanPartitions(activePlans, evaluationProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
+            partitionPostingPlans(activePlans, evaluationProfile, requestData, aparPlanMap, nonAparPlanMap);
             Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
             Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
             enrichOrgDetails(aparPlanMap, orgDetailsMap);
@@ -1293,7 +1293,7 @@ public class CbPlanDictionaryServiceV4Impl {
             if (StringUtils.isNotBlank(requestedPlanYear) && aparPlanMap.isEmpty() && nonAparPlanMap.isEmpty()) {
                 log.info("getCBPlanDictionaryForPreviousPosting: Plans found but none accessible - userId={}, planYear={}, fetching previous year",
                         userId, planYear);
-                fetchAndAppendPreviousYearForPosting(response, evaluationProfile,
+                fetchAndAppendPreviousYearForPosting(response, evaluationProfile, requestData,
                         CbPlanYearUtil.resolvePreviousYear(planYear));
             }
             response.setParams(new ApiRespParam());
@@ -1333,8 +1333,9 @@ public class CbPlanDictionaryServiceV4Impl {
         Map<String, String> evaluationProfile = new HashMap<>();
         evaluationProfile.put(Constants.USER_ROOT_ORG_ID,
                 StringUtils.isNotBlank(previousRootOrgId) ? previousRootOrgId : userProfile.get(Constants.USER_ROOT_ORG_ID));
-        evaluationProfile.put(Constants.DESIGNATION,
-                StringUtils.isNotBlank(previousDesignation) ? previousDesignation : userProfile.get(Constants.DESIGNATION));
+        if (StringUtils.isNotBlank(previousDesignation)) {
+            evaluationProfile.put(Constants.DESIGNATION, previousDesignation);
+        }
         log.info("resolveEvaluationProfile: userId={}, currentOrgId={}, evaluatedOrgId={}, designationOverlaid={}",
                 userProfile.get(Constants.USER), userProfile.get(Constants.USER_ROOT_ORG_ID),
                 evaluationProfile.get(Constants.USER_ROOT_ORG_ID), StringUtils.isNotBlank(previousDesignation));
@@ -1348,7 +1349,7 @@ public class CbPlanDictionaryServiceV4Impl {
      * still added.
      */
     private void fetchAndAppendPreviousYearForPosting(ApiResponse response, Map<String, String> evaluationProfile,
-                                                       String previousYear) {
+                                                       Map<String, Object> requestData, String previousYear) {
         String evaluatedOrgId = evaluationProfile.get(Constants.USER_ROOT_ORG_ID);
         List<Map<String, Object>> prevPlans = cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(evaluatedOrgId, previousYear);
         if (CollectionUtils.isEmpty(prevPlans)) {
@@ -1358,7 +1359,7 @@ public class CbPlanDictionaryServiceV4Impl {
         }
         Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
         Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-        buildPlanPartitions(prevPlans, evaluationProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
+        partitionPostingPlans(prevPlans, evaluationProfile, requestData, aparPlanMap, nonAparPlanMap);
         Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
         Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
         enrichOrgDetails(aparPlanMap, orgDetailsMap);
@@ -1367,6 +1368,214 @@ public class CbPlanDictionaryServiceV4Impl {
         response.getResult().put(previousYear, buildYearResult(aparPlanMap, nonAparPlanMap));
         log.info("fetchAndAppendPreviousYearForPosting: previousYear={}, aparCount={}, nonAparCount={}",
                 previousYear, aparPlanMap.size(), nonAparPlanMap.size());
+    }
+
+    /**
+     * Routes previous-posting plan partitioning to the correct evaluation strategy:
+     * <ul>
+     *   <li>any previous-posting field supplied (previousRootOrgId and/or previousDesignation)
+     *       &rarr; exact-match V2: a plan is shown only when one of its user groups declares criteria
+     *       whose keys equal the supplied evaluation-profile keys exactly and every value matches.
+     *       So rootOrgId-only matches org-only plans, and rootOrgId+designation matches plans scoped
+     *       to exactly that org and designation. Plans carrying extra or fewer criteria are excluded.</li>
+     *   <li>neither supplied &rarr; standard V1 access control against the user's own profile.</li>
+     * </ul>
+     */
+    private void partitionPostingPlans(List<Map<String, Object>> plans, Map<String, String> evaluationProfile,
+                                       Map<String, Object> requestData,
+                                       Map<String, Map<String, Object>> aparPlanMap,
+                                       Map<String, Map<String, Object>> nonAparPlanMap) {
+        if (isPreviousRootOrgIdSupplied(requestData) || isPreviousDesignationSupplied(requestData)) {
+            log.debug("partitionPostingPlans: strategy=exactMatchV2, profileKeys={}, planCount={}",
+                    evaluationProfile.keySet(), plans.size());
+            buildPlanPartitionsV2(plans, evaluationProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
+        } else {
+            log.debug("partitionPostingPlans: strategy=accessControlV1, planCount={}", plans.size());
+            buildPlanPartitions(plans, evaluationProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
+        }
+    }
+
+    /**
+     * @return {@code true} when the request carries a non-blank {@code previousDesignation} string.
+     */
+    private boolean isPreviousDesignationSupplied(Map<String, Object> requestData) {
+        Object raw = requestData.get(Constants.REQUEST_PARAM_PREVIOUS_DESIGNATION);
+        return raw instanceof String value && StringUtils.isNotBlank(value);
+    }
+
+    /**
+     * @return {@code true} when the request carries a non-blank {@code previousRootOrgId} string.
+     */
+    private boolean isPreviousRootOrgIdSupplied(Map<String, Object> requestData) {
+        Object raw = requestData.get(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID);
+        return raw instanceof String value && StringUtils.isNotBlank(value);
+    }
+
+    /**
+     * Exact-match sibling of {@link #buildPlanPartitions}. Reuses the same contextData parsing and
+     * user-group batch fetch, then partitions via {@link #processPlansV2}.
+     */
+    private void buildPlanPartitionsV2(List<Map<String, Object>> plans,
+                                       Map<String, String> userProfile,
+                                       Map<String, Map<String, Object>> aparPlanMap,
+                                       Map<String, Map<String, Object>> nonAparPlanMap,
+                                       Map<String, Long> ugVersions) {
+        Map<String, Map<String, Object>> parsedContextData = parseContextDataForPlans(plans);
+        Map<String, Map<String, Object>> prefetchedUserGroups = batchFetchUserGroupsForPlans(plans, parsedContextData,
+                ugVersions);
+        processPlansV2(plans, userProfile, prefetchedUserGroups, parsedContextData, aparPlanMap, nonAparPlanMap);
+    }
+
+    /**
+     * Exact-match sibling of {@code processPlans}: a plan is kept only when
+     * {@link #evaluateAccessControlV2} confirms a user group whose criteria exactly match the profile.
+     */
+    private void processPlansV2(List<Map<String, Object>> plans,
+                                Map<String, String> userProfile,
+                                Map<String, Map<String, Object>> prefetchedUserGroups,
+                                Map<String, Map<String, Object>> parsedContextData,
+                                Map<String, Map<String, Object>> aparPlanMap,
+                                Map<String, Map<String, Object>> nonAparPlanMap) {
+        for (Map<String, Object> plan : plans) {
+            try {
+                if (!evaluateAccessControlV2(plan, userProfile, prefetchedUserGroups, parsedContextData)) {
+                    continue;
+                }
+                String planId = (String) plan.get(Constants.PLAN_ID);
+                boolean isApar = Boolean.TRUE.equals(plan.get(Constants.IS_APAR));
+                Map<String, Object> planEntry = buildPlanEntry(plan);
+                if (isApar) {
+                    aparPlanMap.put(planId, planEntry);
+                } else {
+                    nonAparPlanMap.put(planId, planEntry);
+                }
+            } catch (Exception e) {
+                log.error("processPlansV2: Failed to process plan={}", plan.get(Constants.PLAN_ID), e);
+            }
+        }
+    }
+
+    /**
+     * Exact-match access control: a plan is accessible only when one of its user groups declares
+     * criteria whose key set equals the evaluation-profile key set (currently rootOrgId + designation)
+     * and every criterion value matches the profile. Plans with no contextData, empty contextData, or
+     * no user groups are never accessible under this strategy.
+     */
+    private boolean evaluateAccessControlV2(Map<String, Object> plan,
+                                            Map<String, String> userProfile,
+                                            Map<String, Map<String, Object>> prefetchedUserGroups,
+                                            Map<String, Map<String, Object>> parsedContextData) {
+        String planId = (String) plan.get(Constants.PLAN_ID);
+        Map<String, Object> contextData = parsedContextData.get(planId);
+        if (MapUtils.isEmpty(contextData)) {
+            return false;
+        }
+        Object accessControlObj = contextData.get(Constants.ACCESS_CONTROL);
+        if (!(accessControlObj instanceof Map<?, ?>)) {
+            return false;
+        }
+        Object userGroupsObj = ((Map<?, ?>) accessControlObj).get(Constants.USER_GROUPS);
+        if (!(userGroupsObj instanceof List<?> rawList) || rawList.isEmpty()) {
+            return false;
+        }
+        List<Map<String, Object>> userGroups = castToMapList(rawList);
+        Set<String> requiredKeys = requiredProfileCriteriaKeys(userProfile);
+        boolean hasV4Format = userGroups.stream().anyMatch(g -> g.containsKey(Constants.USER_GROUP_ID));
+        if (hasV4Format) {
+            return evaluateV4UserGroupsV2(userGroups, userProfile, prefetchedUserGroups, requiredKeys);
+        }
+        return evaluateV3InlineCriteriaV2(userGroups, userProfile, requiredKeys);
+    }
+
+    /**
+     * V4 exact match: returns {@code true} as soon as a referenced user group's resolved criteria
+     * keys equal {@code requiredKeys} AND all its criterion values match the profile. Blank group
+     * ids and groups missing from the prefetch are skipped; the key-set check short-circuits the
+     * value check so groups that constrain the wrong fields never reach {@code matchesUserGroupCriteria}.
+     */
+    private boolean evaluateV4UserGroupsV2(List<Map<String, Object>> userGroups,
+                                           Map<String, String> userProfile,
+                                           Map<String, Map<String, Object>> prefetchedUserGroups,
+                                           Set<String> requiredKeys) {
+        for (Map<String, Object> userGroup : userGroups) {
+            String userGroupId = (String) userGroup.get(Constants.USER_GROUP_ID);
+            Map<String, Object> groupEntity = StringUtils.isNotBlank(userGroupId)
+                    ? prefetchedUserGroups.get(userGroupId)
+                    : null;
+            if (MapUtils.isNotEmpty(groupEntity)
+                    && collectV4CriteriaKeys(groupEntity).equals(requiredKeys)
+                    && matchesUserGroupCriteria(groupEntity, userProfile)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * V3 exact match: returns {@code true} as soon as an inline user group's criteria keys equal
+     * {@code requiredKeys} AND all its criterion values match the profile. The key-set check
+     * short-circuits the value check, so a group constraining only one of the required fields is
+     * rejected without evaluating {@code matchesV3UserGroup}.
+     */
+    private boolean evaluateV3InlineCriteriaV2(List<Map<String, Object>> userGroups,
+                                               Map<String, String> userProfile,
+                                               Set<String> requiredKeys) {
+        for (Map<String, Object> userGroup : userGroups) {
+            if (collectV3CriteriaKeys(userGroup).equals(requiredKeys)
+                    && matchesV3UserGroup(userGroup, userProfile)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Collects the distinct (already lowercase-normalized) criterion keys declared by a V4 user
+     * group entity's {@code criteria} column. Returns an empty set when the column is absent or malformed.
+     */
+    private Set<String> collectV4CriteriaKeys(Map<String, Object> groupEntity) {
+        Set<String> keys = new HashSet<>();
+        Object criteriaObj = groupEntity.get(Constants.COL_CRITERIA);
+        if (criteriaObj instanceof List<?> criteriaList) {
+            for (Object item : criteriaList) {
+                if (item instanceof Map<?, ?> criteriaMap) {
+                    for (Object key : criteriaMap.keySet()) {
+                        keys.add(String.valueOf(key));
+                    }
+                }
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * Collects the distinct (already lowercase-normalized) {@code criteriaKey} values from a V3
+     * inline user group's {@code userGroupCriteriaList}. Returns an empty set when the list is
+     * absent or malformed.
+     */
+    private Set<String> collectV3CriteriaKeys(Map<String, Object> userGroup) {
+        Set<String> keys = new HashSet<>();
+        Object listObj = userGroup.get(Constants.USER_GROUP_CRITERIA_LIST);
+        if (listObj instanceof List<?> criteriaList) {
+            for (Object item : criteriaList) {
+                if (item instanceof Map<?, ?> criteria
+                        && criteria.get(Constants.CRITERIA_KEY) instanceof String key) {
+                    keys.add(key);
+                }
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * Derives the set of criterion keys a plan's user group must declare to be an exact match:
+     * every evaluation-profile key except the internal {@code user} id key. Under the current
+     * previous-posting scope this resolves to {@code rootorgid} + {@code designation}.
+     */
+    private Set<String> requiredProfileCriteriaKeys(Map<String, String> userProfile) {
+        Set<String> keys = new HashSet<>(userProfile.keySet());
+        keys.remove(Constants.USER);
+        return keys;
     }
 
 }

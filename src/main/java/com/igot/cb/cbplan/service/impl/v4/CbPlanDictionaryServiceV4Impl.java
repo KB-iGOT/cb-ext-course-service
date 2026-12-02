@@ -1231,15 +1231,6 @@ public class CbPlanDictionaryServiceV4Impl {
             }
             Map<String, String> evaluationProfile = resolveEvaluationProfile(requestData, userProfile);
             String userOrgId = evaluationProfile.get(Constants.USER_ROOT_ORG_ID);
-            String cacheKey = Constants.CB_PLAN_V4_REDIS_KEY_PREFIX + userOrgId + ":" + userId + ":" + planYear
-                    + Constants.CB_PLAN_V4_PREV_POSTING_DICT_KEY_SUFFIX;
-            Map<String, Object> cachedResult = readPreviousPostingCache(cacheKey);
-            if (MapUtils.isNotEmpty(cachedResult)) {
-                log.info("getCBPlanDictionaryForPreviousPosting: Cache hit - userId={}, orgId={}, planYear={}",
-                        userId, userOrgId, planYear);
-                populateResponseFromCache(response, cachedResult);
-                return response;
-            }
             log.info("getCBPlanDictionaryForPreviousPosting: Cache miss - userId={}, orgId={}, planYear={}",
                     userId, userOrgId, planYear);
             List<Map<String, Object>> activePlans = cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(userOrgId, planYear);
@@ -1255,7 +1246,6 @@ public class CbPlanDictionaryServiceV4Impl {
                 } else {
                     populateEmptyResponse(response, planYear);
                 }
-                writePreviousPostingCache(cacheKey, response.getResult());
                 return response;
             }
             Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
@@ -1277,7 +1267,6 @@ public class CbPlanDictionaryServiceV4Impl {
             response.setParams(new ApiRespParam());
             response.getParams().setStatus(Constants.SUCCESS);
             response.setResponseCode(HttpStatus.OK);
-            writePreviousPostingCache(cacheKey, response.getResult());
             log.info("getCBPlanDictionaryForPreviousPosting: Success - userId={}, planYear={}, aparCount={}, nonAparCount={}",
                     userId, planYear, aparPlanMap.size(), nonAparPlanMap.size());
         } catch (IllegalArgumentException e) {
@@ -1295,40 +1284,11 @@ public class CbPlanDictionaryServiceV4Impl {
     }
 
     /**
-     * Plain Redis get: returns the deserialized entry, or an empty map on a miss or malformed
-     * JSON (treated as a miss rather than failing the request).
-     */
-    private Map<String, Object> readPreviousPostingCache(String cacheKey) {
-        String cachedJson = redisCacheMgr.getFromCache(cacheKey);
-        if (StringUtils.isBlank(cachedJson)) {
-            return Collections.emptyMap();
-        }
-        try {
-            return mapper.readValue(cachedJson, MAP_TYPE_REF);
-        } catch (JsonProcessingException e) {
-            log.warn("readPreviousPostingCache: Failed to deserialize cached entry - key={}", cacheKey, e);
-            return Collections.emptyMap();
-        }
-    }
-
-    /**
-     * Plain Redis put: serializes {@code result} as-is (no version stamp) with the standard
-     * dictionary TTL. A serialization failure is logged and swallowed — caching is best-effort.
-     */
-    private void writePreviousPostingCache(String cacheKey, Map<String, Object> result) {
-        try {
-            String json = mapper.writeValueAsString(result);
-            redisCacheMgr.putInCache(cacheKey, json, serverProperties.getCbPlanV4DictionaryRedisCacheTtlSeconds());
-            log.debug("writePreviousPostingCache: Cached result - key={}", cacheKey);
-        } catch (JsonProcessingException e) {
-            log.warn("writePreviousPostingCache: Failed to serialize result for caching - key={}", cacheKey, e);
-        }
-    }
-
-    /**
-     * Overlays non-blank previousRootOrgId/previousDesignation String values onto a copy of
-     * {@code userProfile}; a non-String value is treated as absent. Returns {@code userProfile}
-     * itself, unmutated, when neither is supplied.
+     * Builds a minimal evaluation profile containing only the previous-posting fields
+     * (rootOrgId and designation). No fields from the user's current profile are carried
+     * over — criteria matching for previous posting evaluates strictly against these two
+     * fields, so plans with department/group/other criteria will not match.
+     * Returns {@code userProfile} itself, unmutated, when neither previous field is supplied.
      */
     private Map<String, String> resolveEvaluationProfile(Map<String, Object> requestData, Map<String, String> userProfile) {
         Object rawPreviousRootOrgId = requestData.get(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID);
@@ -1338,13 +1298,11 @@ public class CbPlanDictionaryServiceV4Impl {
         if (StringUtils.isBlank(previousRootOrgId) && StringUtils.isBlank(previousDesignation)) {
             return userProfile;
         }
-        Map<String, String> evaluationProfile = new HashMap<>(userProfile);
-        if (StringUtils.isNotBlank(previousRootOrgId)) {
-            evaluationProfile.put(Constants.USER_ROOT_ORG_ID, previousRootOrgId);
-        }
-        if (StringUtils.isNotBlank(previousDesignation)) {
-            evaluationProfile.put(Constants.DESIGNATION, previousDesignation);
-        }
+        Map<String, String> evaluationProfile = new HashMap<>();
+        evaluationProfile.put(Constants.USER_ROOT_ORG_ID,
+                StringUtils.isNotBlank(previousRootOrgId) ? previousRootOrgId : userProfile.get(Constants.USER_ROOT_ORG_ID));
+        evaluationProfile.put(Constants.DESIGNATION,
+                StringUtils.isNotBlank(previousDesignation) ? previousDesignation : userProfile.get(Constants.DESIGNATION));
         log.info("resolveEvaluationProfile: userId={}, currentOrgId={}, evaluatedOrgId={}, designationOverlaid={}",
                 userProfile.get(Constants.USER), userProfile.get(Constants.USER_ROOT_ORG_ID),
                 evaluationProfile.get(Constants.USER_ROOT_ORG_ID), StringUtils.isNotBlank(previousDesignation));

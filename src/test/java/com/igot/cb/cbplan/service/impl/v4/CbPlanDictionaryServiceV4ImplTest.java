@@ -2612,4 +2612,153 @@ class CbPlanDictionaryServiceV4ImplTest {
         assertThat(response.getParams().getErr()).isEqualTo("Failed to fetch CB Plan dictionary");
     }
 
+    @Test
+    void getCBPlanDictionaryForPreviousPosting_previousOrgSupplied_planWithDepartmentCriteria_doesNotMatch() {
+        setupValidUserProfileMocks();
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        stubOrgDetailsEmpty();
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID, PREVIOUS_ORG_ID);
+        testRequest.setRequest(requestMap);
+        List<Map<String, Object>> criteriaList = List.of(
+                Map.of(Constants.CRITERIA_KEY, "department", Constants.CRITERIA_VALUE, Set.of("engineering")));
+        Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_dept_only", criteriaList);
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+                .thenReturn(List.of(plan));
+
+        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> yearResult = (Map<String, Object>) response.getResult().get(TEST_PLAN_YEAR);
+        Map<String, Map<String, Object>> nonAparList =
+                (Map<String, Map<String, Object>>) yearResult.get(Constants.RESPONSE_KEY_NON_APAR_PLAN_LIST);
+        assertThat(nonAparList).isEmpty();
+    }
+
+    @Test
+    void getCBPlanDictionaryForPreviousPosting_previousOrgSupplied_planWithOnlyRootOrgCriteria_matches() {
+        setupValidUserProfileMocks();
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        stubOrgDetailsEmpty();
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID, PREVIOUS_ORG_ID);
+        testRequest.setRequest(requestMap);
+        List<Map<String, Object>> criteriaList = List.of(
+                Map.of(Constants.CRITERIA_KEY, Constants.ROOT_ORG_ID,
+                        Constants.CRITERIA_VALUE, Set.of(PREVIOUS_ORG_ID.toLowerCase())));
+        Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_org_only", criteriaList);
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+                .thenReturn(List.of(plan));
+
+        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> yearResult = (Map<String, Object>) response.getResult().get(TEST_PLAN_YEAR);
+        Map<String, Map<String, Object>> nonAparList =
+                (Map<String, Map<String, Object>>) yearResult.get(Constants.RESPONSE_KEY_NON_APAR_PLAN_LIST);
+        assertThat(nonAparList).containsKey("plan_org_only");
+    }
+
+    @Test
+    void getCBPlanDictionaryForPreviousPosting_previousOrgAndDesignation_planWithDesignationCriteria_matches() {
+        setupValidUserProfileMocks();
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        stubOrgDetailsEmpty();
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID, PREVIOUS_ORG_ID);
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_DESIGNATION, "Director");
+        testRequest.setRequest(requestMap);
+        List<Map<String, Object>> criteriaList = List.of(
+                Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("director")));
+        Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_desig_match", criteriaList);
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+                .thenReturn(List.of(plan));
+
+        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> yearResult = (Map<String, Object>) response.getResult().get(TEST_PLAN_YEAR);
+        Map<String, Map<String, Object>> nonAparList =
+                (Map<String, Map<String, Object>>) yearResult.get(Constants.RESPONSE_KEY_NON_APAR_PLAN_LIST);
+        assertThat(nonAparList).containsKey("plan_desig_match");
+    }
+
+    @Test
+    void getCBPlanDictionaryForPreviousPosting_previousOrgAndDesignation_planWithDesignationAndDeptCriteria_doesNotMatch() {
+        setupValidUserProfileMocks();
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        stubOrgDetailsEmpty();
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID, PREVIOUS_ORG_ID);
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_DESIGNATION, "Director");
+        testRequest.setRequest(requestMap);
+        List<Map<String, Object>> criteriaList = List.of(
+                Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("director")),
+                Map.of(Constants.CRITERIA_KEY, "department", Constants.CRITERIA_VALUE, Set.of("finance")));
+        Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_desig_dept", criteriaList);
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+                .thenReturn(List.of(plan));
+
+        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> yearResult = (Map<String, Object>) response.getResult().get(TEST_PLAN_YEAR);
+        Map<String, Map<String, Object>> nonAparList =
+                (Map<String, Map<String, Object>>) yearResult.get(Constants.RESPONSE_KEY_NON_APAR_PLAN_LIST);
+        assertThat(nonAparList).isEmpty();
+    }
+
+    @Test
+    void getCBPlanDictionaryForPreviousPosting_onlyDesignationSupplied_evaluationProfileContainsOnlyTwoKeys() {
+        setupUserWithDesignationMocks("Manager");
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        stubOrgDetailsEmpty();
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_DESIGNATION, "Director");
+        testRequest.setRequest(requestMap);
+        List<Map<String, Object>> criteriaList = List.of(
+                Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("director")),
+                Map.of(Constants.CRITERIA_KEY, "department", Constants.CRITERIA_VALUE, Set.of("engineering")));
+        Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_desig_dept_mix", criteriaList);
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR)))
+                .thenReturn(List.of(plan));
+
+        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> yearResult = (Map<String, Object>) response.getResult().get(TEST_PLAN_YEAR);
+        Map<String, Map<String, Object>> nonAparList =
+                (Map<String, Map<String, Object>>) yearResult.get(Constants.RESPONSE_KEY_NON_APAR_PLAN_LIST);
+        assertThat(nonAparList).isEmpty();
+    }
+
+    @Test
+    void getCBPlanDictionaryForPreviousPosting_onlyRootOrgSupplied_designationFallsBackToCurrent_matchesDesignationPlan() {
+        setupUserWithDesignationMocks("Manager");
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        stubOrgDetailsEmpty();
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID, PREVIOUS_ORG_ID);
+        testRequest.setRequest(requestMap);
+        List<Map<String, Object>> criteriaList = List.of(
+                Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("manager")));
+        Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_manager_desig", criteriaList);
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+                .thenReturn(List.of(plan));
+
+        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> yearResult = (Map<String, Object>) response.getResult().get(TEST_PLAN_YEAR);
+        Map<String, Map<String, Object>> nonAparList =
+                (Map<String, Map<String, Object>>) yearResult.get(Constants.RESPONSE_KEY_NON_APAR_PLAN_LIST);
+        assertThat(nonAparList).containsKey("plan_manager_desig");
+    }
+
 }

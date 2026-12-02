@@ -104,6 +104,9 @@ class CbPlanServiceV4ImplTest {
     private CbPlanCacheMgrV4 cbPlanCacheMgrV4;
 
     @Mock
+    private CbPlanDictionaryServiceV4Impl dictionaryService;
+
+    @Mock
     private CbPlanLookupServiceV4Impl lookupService;
 
     @InjectMocks
@@ -1948,5 +1951,108 @@ class CbPlanServiceV4ImplTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, actual.getResponseCode());
         assertEquals(Constants.FAILED, actual.getParams().getStatus());
+    }
+
+    // ---- getCBPlanDictionaryForUser routing ----
+
+    @Test
+    void getCBPlanDictionaryForUser_previousRootOrgIdPresent_routesToPreviousPosting() {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID, "org_prev");
+        ApiRequest request = apiRequest(requestMap);
+        ApiResponse expected = new ApiResponse();
+        when(dictionaryService.getCBPlanDictionaryForPreviousPosting(request, TOKEN)).thenReturn(expected);
+
+        ApiResponse response = cbPlanService.getCBPlanDictionaryForUser(request, TOKEN);
+
+        assertEquals(expected, response);
+        verify(dictionaryService).getCBPlanDictionaryForPreviousPosting(request, TOKEN);
+        verify(dictionaryService, never()).getCBPlanDictionaryForUser(any(), any());
+    }
+
+    @Test
+    void getCBPlanDictionaryForUser_previousDesignationPresent_routesToPreviousPosting() {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_DESIGNATION, "Director");
+        ApiRequest request = apiRequest(requestMap);
+        ApiResponse expected = new ApiResponse();
+        when(dictionaryService.getCBPlanDictionaryForPreviousPosting(request, TOKEN)).thenReturn(expected);
+
+        ApiResponse response = cbPlanService.getCBPlanDictionaryForUser(request, TOKEN);
+
+        assertEquals(expected, response);
+        verify(dictionaryService).getCBPlanDictionaryForPreviousPosting(request, TOKEN);
+        verify(dictionaryService, never()).getCBPlanDictionaryForUser(any(), any());
+    }
+
+    @Test
+    void getCBPlanDictionaryForUser_neitherFieldPresent_routesToStandard() {
+        ApiRequest request = apiRequest(new HashMap<>());
+        ApiResponse expected = new ApiResponse();
+        when(dictionaryService.getCBPlanDictionaryForUser(request, TOKEN)).thenReturn(expected);
+
+        ApiResponse response = cbPlanService.getCBPlanDictionaryForUser(request, TOKEN);
+
+        assertEquals(expected, response);
+        verify(dictionaryService).getCBPlanDictionaryForUser(request, TOKEN);
+        verify(dictionaryService, never()).getCBPlanDictionaryForPreviousPosting(any(), any());
+    }
+
+    @Test
+    void getCBPlanDictionaryForUser_blankPreviousRootOrgId_routesToStandard() {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID, "   ");
+        ApiRequest request = apiRequest(requestMap);
+        ApiResponse expected = new ApiResponse();
+        when(dictionaryService.getCBPlanDictionaryForUser(request, TOKEN)).thenReturn(expected);
+
+        ApiResponse response = cbPlanService.getCBPlanDictionaryForUser(request, TOKEN);
+
+        assertEquals(expected, response);
+        verify(dictionaryService, never()).getCBPlanDictionaryForPreviousPosting(any(), any());
+    }
+
+    @Test
+    void getCBPlanDictionaryForUser_nonStringPreviousRootOrgId_routesToStandard() {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID, 12345);
+        ApiRequest request = apiRequest(requestMap);
+        ApiResponse expected = new ApiResponse();
+        when(dictionaryService.getCBPlanDictionaryForUser(request, TOKEN)).thenReturn(expected);
+
+        ApiResponse response = cbPlanService.getCBPlanDictionaryForUser(request, TOKEN);
+
+        assertEquals(expected, response);
+        verify(dictionaryService, never()).getCBPlanDictionaryForPreviousPosting(any(), any());
+    }
+
+    @Test
+    void getCBPlanDictionaryForUser_nullRequestBody_routesToStandard() {
+        ApiRequest request = new ApiRequest();
+        ApiResponse expected = new ApiResponse();
+        when(dictionaryService.getCBPlanDictionaryForUser(request, TOKEN)).thenReturn(expected);
+
+        ApiResponse response = cbPlanService.getCBPlanDictionaryForUser(request, TOKEN);
+
+        assertEquals(expected, response);
+        verify(dictionaryService, never()).getCBPlanDictionaryForPreviousPosting(any(), any());
+    }
+
+    @Test
+    void publishCbPlan_livePlan_invokesLiveRepublishValidation() {
+        mockAuthSuccess();
+        when(validationService.validateAndExtractPlanId(anyMap(), any())).thenReturn(PLAN_ID);
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        existingCbPlan.put(Constants.CREATED_BY, USER_ID);
+        existingCbPlan.put(Constants.STATUS, Constants.LIVE);
+        existingCbPlan.put(Constants.PLAN_YEAR, PLAN_YEAR);
+        mockExistingPlan(existingCbPlan);
+        when(validationService.isUnauthorizedToUpdate(eq(USER_ID), anyMap(), any(), any())).thenReturn(false);
+        when(validationService.validateContextDataForLivePlanV4(anyMap(), anyBoolean(), anyString(), any(), any(), any()))
+                .thenReturn(false);
+
+        cbPlanService.publishCbPlan(requestWithPlanId(), TOKEN);
+
+        verify(validationService).validateContextDataForLivePlanV4(anyMap(), eq(false), eq(ORG_ID), any(), any(), any());
     }
 }

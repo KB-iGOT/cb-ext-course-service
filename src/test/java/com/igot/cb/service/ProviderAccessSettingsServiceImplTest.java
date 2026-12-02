@@ -712,6 +712,95 @@ class ProviderAccessSettingsServiceImplTest {
     assertEquals(Constants.ERR_PROVIDER_ACCESS_REBALANCE, response.getParams().getErrMsg());
   }
 
+  // ---------- notification sync ----------
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void notificationSync_marksSentThresholdNotSentWhenLimitIsIncreased() {
+    // KB-16410: 35% was sent at 2 of 5; the limit is raised to 8, so 2 of 8 (25%) is below 35%.
+    mockCounters(2, Map.of());
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(35, true, 50, false)));
+
+    ApiResponse response = service.notificationSync(Map.of(Constants.PARTNER_ID, PARTNER_ID, Constants.OVER_ALL_LIMIT, 8));
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+    verify(cassandraOperation).updateRecord(eq(Constants.KEYSPACE_SUNBIRD_COURSE),
+        eq(Constants.PROVIDER_ACCESS_SETTINGS_TABLE), captor.capture(),
+        eq(Map.of(Constants.PARTNER_ID_COL, PARTNER_ID)));
+    assertEquals(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(35, false, 50, false)), captor.getValue());
+    assertEquals(Constants.AUDIT_UPDATED_BY_SYSTEM, auditRow().get(Constants.COL_UPDATEDBY));
+    assertEquals(Map.of("35", false, "50", false), response.getResult().get(Constants.SENT));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void notificationSync_marksReachedThresholdsSentWhenLimitIsDecreased() {
+    // 4 consumed, limit lowered to 5 (80%): 75 is reached and marked sent, so it is never emailed.
+    mockCounters(4, Map.of());
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(50, true, 75, false, 100, false)));
+
+    ApiResponse response = service.notificationSync(Map.of(Constants.PARTNER_ID, PARTNER_ID, Constants.OVER_ALL_LIMIT, 5));
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+    verify(cassandraOperation).updateRecord(anyString(), anyString(), captor.capture(), anyMap());
+    assertEquals(Map.of(50, true, 75, true, 100, false), captor.getValue().get(Constants.ALERT_THRESHOLDS_COL));
+  }
+
+  @Test
+  void notificationSync_savesNothingWhenNoFlagChanges() {
+    // Raised to 8 with 3 consumed (37.5%): 35 is still reached and stays sent.
+    mockCounters(3, Map.of());
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(35, true, 50, false)));
+
+    ApiResponse response = service.notificationSync(Map.of(Constants.PARTNER_ID, PARTNER_ID, Constants.OVER_ALL_LIMIT, 8));
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    assertEquals(Map.of("35", true, "50", false), response.getResult().get(Constants.SENT));
+    verify(cassandraOperation, never()).updateRecord(anyString(), anyString(), anyMap(), anyMap());
+    verify(cassandraOperation, never()).insertRecord(anyString(), anyString(), anyMap());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void notificationSync_usesDefaultThresholdsWhenNothingSaved() {
+    mockCounters(0, Map.of());
+    mockRow(Constants.NOTIFICATION_DATA, null);
+
+    ApiResponse response = service.notificationSync(Map.of(Constants.PARTNER_ID, PARTNER_ID, Constants.OVER_ALL_LIMIT, 10));
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    Map<String, Boolean> sent = (Map<String, Boolean>) response.getResult().get(Constants.SENT);
+    assertEquals(defaultThresholds().stream().map(String::valueOf).toList(), List.copyOf(sent.keySet()));
+    assertTrue(sent.values().stream().noneMatch(Boolean::booleanValue));
+    verify(cassandraOperation, never()).updateRecord(anyString(), anyString(), anyMap(), anyMap());
+  }
+
+  @Test
+  void notificationSync_rejectsInvalidRequest() {
+    ApiResponse missing = service.notificationSync(null);
+    ApiResponse fraction = service.notificationSync(Map.of(Constants.PARTNER_ID, PARTNER_ID, Constants.OVER_ALL_LIMIT, 1.5));
+    ApiResponse notText = service.notificationSync(Map.of(Constants.PARTNER_ID, 123, Constants.OVER_ALL_LIMIT, 8));
+
+    assertBadRequest(missing, Constants.MSG_MISSING_OR_INVALID_FIELDS + "[partnerId, overAllLimit]");
+    assertBadRequest(fraction, Constants.MSG_MISSING_OR_INVALID_FIELDS + "[overAllLimit]");
+    assertBadRequest(notText, Constants.MSG_MISSING_OR_INVALID_FIELDS + "[partnerId]");
+  }
+
+  @Test
+  void notificationSync_returnsServerErrorOnFailure() {
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(35, true)));
+    when(cassandraOperation.getRecordsByProperties(eq(Constants.KEYSPACE_SUNBIRD_COURSE),
+        eq(Constants.TABLE_USER_EXTERNAL_ENROLMENTS_COUNTER), anyMap(), anyList(), isNull()))
+        .thenThrow(new RuntimeException("cassandra down"));
+
+    ApiResponse response = service.notificationSync(Map.of(Constants.PARTNER_ID, PARTNER_ID, Constants.OVER_ALL_LIMIT, 8));
+
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+    assertEquals(Constants.ERR_PROVIDER_NOTIFICATION_SYNC, response.getParams().getErrMsg());
+  }
+
   // ---------- notification upsert ----------
 
   @Test
@@ -784,9 +873,11 @@ class ProviderAccessSettingsServiceImplTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  void notificationUpsert_savesThresholdsKeepingSentFlagsOfKeptThresholds() {
+  void notificationUpsert_recalculatesSentFlagsFromConsumption() {
     mockPartner(40000);
-    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(50, true, 75, true, 90, false)));
+    // 55% consumed: 90 was sent under a lower Over All Limit and is above the consumption now.
+    mockCounters(22000, Map.of());
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(50, true, 75, true, 90, true)));
     Map<String, Object> request = notificationRequest(true, Map.of(Constants.EMAIL, "ops@example.com"));
     request.put(Constants.THRESHOLDS, List.of(90, 50, 100));
 
@@ -800,7 +891,7 @@ class ProviderAccessSettingsServiceImplTest {
     // Only the notification columns are written: contextdata is never part of this update.
     assertEquals(Set.of(Constants.NOTIFICATION_DATA, Constants.ALERT_THRESHOLDS_COL), captor.getValue().keySet());
     Map<Integer, Boolean> saved = (Map<Integer, Boolean>) captor.getValue().get(Constants.ALERT_THRESHOLDS_COL);
-    // 50 and 90 are kept with their flags, 75 is removed and 100 is added as not sent.
+    // 50 is reached (sent), 90 and the added 100 are above the consumption (not sent), 75 is removed.
     assertEquals(Map.of(50, true, 90, false, 100, false), saved);
     assertEquals(List.of(50, 90, 100), List.copyOf(saved.keySet()));
     assertTrue(captor.getValue().get(Constants.NOTIFICATION_DATA) instanceof String);
@@ -849,6 +940,8 @@ class ProviderAccessSettingsServiceImplTest {
     ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
     verify(cassandraOperation).updateRecord(anyString(), anyString(), captor.capture(), anyMap());
     assertEquals(Set.of(Constants.NOTIFICATION_DATA), captor.getValue().keySet());
+    verify(cassandraOperation, never()).getRecordsByProperties(eq(Constants.KEYSPACE_SUNBIRD_COURSE),
+        eq(Constants.TABLE_USER_EXTERNAL_ENROLMENTS_COUNTER), anyMap(), anyList(), any());
   }
 
   @Test
@@ -887,9 +980,10 @@ class ProviderAccessSettingsServiceImplTest {
   }
 
   @Test
-  void notificationUpsert_doesNotReadConsumptionWhenNoThresholdIsAdded() {
+  void notificationUpsert_recalculatesKeptThresholdsWhenOneIsRemoved() {
     mockPartner(100);
-    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(50, true, 75, true, 90, false)));
+    mockCounters(60, Map.of());
+    mockRow(Map.of(Constants.ALERT_THRESHOLDS_COL, Map.of(50, false, 75, true, 90, false)));
     Map<String, Object> request = notificationRequest(true);
     request.put(Constants.THRESHOLDS, List.of(50, 90));
 
@@ -897,8 +991,6 @@ class ProviderAccessSettingsServiceImplTest {
 
     assertEquals(HttpStatus.OK, response.getResponseCode());
     assertEquals(Map.of(50, true, 90, false), auditRow().get(Constants.ALERT_THRESHOLDS_COL));
-    verify(cassandraOperation, never()).getRecordsByProperties(eq(Constants.KEYSPACE_SUNBIRD_COURSE),
-        eq(Constants.TABLE_USER_EXTERNAL_ENROLMENTS_COUNTER), anyMap(), anyList(), any());
   }
 
   @Test

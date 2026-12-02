@@ -2565,7 +2565,7 @@ class CbPlanDictionaryServiceV4ImplTest {
         List<Map<String, Object>> criteriaList = List.of(
                 Map.of(Constants.CRITERIA_KEY, "department", Constants.CRITERIA_VALUE, Set.of("engineering")));
         Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_dept_only", criteriaList);
-        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(PREVIOUS_ORG_ID, TEST_PLAN_YEAR))
                 .thenReturn(List.of(plan));
 
         ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
@@ -2589,7 +2589,7 @@ class CbPlanDictionaryServiceV4ImplTest {
                 Map.of(Constants.CRITERIA_KEY, Constants.ROOT_ORG_ID,
                         Constants.CRITERIA_VALUE, Set.of(PREVIOUS_ORG_ID.toLowerCase())));
         Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_org_only", criteriaList);
-        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(PREVIOUS_ORG_ID, TEST_PLAN_YEAR))
                 .thenReturn(List.of(plan));
 
         ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
@@ -2613,7 +2613,7 @@ class CbPlanDictionaryServiceV4ImplTest {
         List<Map<String, Object>> criteriaList = List.of(
                 Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("director")));
         Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_desig_match", criteriaList);
-        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(PREVIOUS_ORG_ID, TEST_PLAN_YEAR))
                 .thenReturn(List.of(plan));
 
         ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
@@ -2638,7 +2638,7 @@ class CbPlanDictionaryServiceV4ImplTest {
                 Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("director")),
                 Map.of(Constants.CRITERIA_KEY, "department", Constants.CRITERIA_VALUE, Set.of("finance")));
         Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_desig_dept", criteriaList);
-        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(PREVIOUS_ORG_ID, TEST_PLAN_YEAR))
                 .thenReturn(List.of(plan));
 
         ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
@@ -2662,7 +2662,7 @@ class CbPlanDictionaryServiceV4ImplTest {
                 Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("director")),
                 Map.of(Constants.CRITERIA_KEY, "department", Constants.CRITERIA_VALUE, Set.of("engineering")));
         Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_desig_dept_mix", criteriaList);
-        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR)))
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(TEST_ORG_ID, TEST_PLAN_YEAR))
                 .thenReturn(List.of(plan));
 
         ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
@@ -2685,7 +2685,7 @@ class CbPlanDictionaryServiceV4ImplTest {
         List<Map<String, Object>> criteriaList = List.of(
                 Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("manager")));
         Map<String, Object> plan = createV3PlanWithInlineCriteria("plan_manager_desig", criteriaList);
-        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(PREVIOUS_ORG_ID), eq(TEST_PLAN_YEAR)))
+        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(PREVIOUS_ORG_ID, TEST_PLAN_YEAR))
                 .thenReturn(List.of(plan));
 
         ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);

@@ -99,14 +99,30 @@ public class CbPlanDictionaryServiceV4Impl {
     public ApiResponse getCBPlanDictionaryForUser(ApiRequest request, String authToken) {
         log.debug("getCBPlanDictionaryForUser: Entry");
         ApiResponse response = ProjectUtil.createDefaultResponse(Constants.API_CBPLAN_V4_GET_USER_DICTIONARY);
+        String userId = accessTokenValidator.fetchUserIdFromAccessToken(authToken, response);
+        if (StringUtils.isBlank(userId)) {
+            log.warn("getCBPlanDictionaryForUser: Invalid or missing token");
+            response.getParams().setErr("Invalid or missing authentication token");
+            response.setResponseCode(HttpStatus.UNAUTHORIZED);
+            return response;
+        }
+        return getCBPlanDictionaryForUserCommon(userId, request, response);
+    }
+
+    public ApiResponse getCBPlanDictionaryForAdmin(String userId, ApiRequest request) {
+        log.debug("getCBPlanDictionaryForAdmin: Entry");
+        ApiResponse response = ProjectUtil.createDefaultResponse(Constants.API_CBPLAN_V4_GET_USER_DICTIONARY);
+        if (StringUtils.isBlank(userId)) {
+            log.warn("getCBPlanDictionaryForAdmin: Missing userId");
+            response.getParams().setErr("User ID is required");
+            response.setResponseCode(HttpStatus.BAD_REQUEST);
+            return response;
+        }
+        return getCBPlanDictionaryForUserCommon(userId, request, response);
+    }
+
+    public ApiResponse getCBPlanDictionaryForUserCommon(String userId, ApiRequest request, ApiResponse response) {
         try {
-            String userId = accessTokenValidator.fetchUserIdFromAccessToken(authToken, response);
-            if (StringUtils.isBlank(userId)) {
-                log.warn("getCBPlanDictionaryForUser: Invalid or missing token");
-                response.getParams().setErr(Constants.ERR_INVALID_OR_MISSING_AUTH_TOKEN);
-                response.setResponseCode(HttpStatus.UNAUTHORIZED);
-                return response;
-            }
             Map<String, Object> requestData = extractRequestData(request);
             String requestedPlanYear = (String) requestData.get(Constants.REQUEST_PARAM_PLAN_YEAR);
             String planYear = resolvePlanYear(requestedPlanYear, response);
@@ -118,38 +134,47 @@ public class CbPlanDictionaryServiceV4Impl {
                 return response;
             }
             String userOrgId = userProfile.get(Constants.USER_ROOT_ORG_ID);
+            if (StringUtils.isBlank(userOrgId)) {
+                log.warn("getCBPlanDictionaryForUserCommon: Organisation not found - userId={}", userId);
+                response.getParams().setErr("User organisation not found");
+                response.getParams().setStatus(Constants.FAILED);
+                response.setResponseCode(HttpStatus.BAD_REQUEST);
+                return response;
+            }
             String cacheKey = Constants.CB_PLAN_V4_REDIS_KEY_PREFIX + userOrgId + ":" + userId + ":" + planYear + ":dict";
             // Snapshot the publish versions before any read so a publish racing this request
             // can only make the entry we write stale, never wrongly fresh.
-            CbPlanCacheVersions versions = versionMgr.getVersions(userOrgId,
-                    userProfile.get(Constants.MINISTRY_OR_STATE_ID_RQST), planYear);
+            CbPlanCacheVersions versions = versionMgr.getVersions(
+                    userOrgId, userProfile.get(Constants.MINISTRY_OR_STATE_ID_RQST), planYear);
             Optional<Map<String, Object>> cached = versionMgr.readValidatedDict(cacheKey, versions);
             if (cached.isPresent()) {
-                log.info("getCBPlanDictionaryForUser: Cache hit - userId={}, orgId={}, planYear={}", userId, userOrgId, planYear);
+                log.info("getCBPlanDictionaryForUserCommon: Cache hit - userId={}, orgId={}, planYear={}", userId, userOrgId, planYear);
                 populateResponseFromCache(response, cached.get());
                 return response;
             }
-            log.info("getCBPlanDictionaryForUser: Cache miss - userId={}, orgId={}, planYear={}", userId, userOrgId, planYear);
+            log.info("getCBPlanDictionaryForUserCommon: Cache miss - userId={}, orgId={}, planYear={}", userId, userOrgId, planYear);
             AtomicBoolean isCacheEnabled = new AtomicBoolean(false);
+            // Owning-org user-group counters the groups below are read under; stamped onto the cached entry.
+            Map<String, Long> ugVersions = new HashMap<>();
             List<Map<String, Object>> activePlans = fetchPlansForUser(userProfile, userOrgId, planYear, isCacheEnabled, versions);
             if (CollectionUtils.isEmpty(activePlans)) {
-                log.info("getCBPlanDictionaryForUser: No active plans - userId={}, planYear={}", userId, planYear);
+                log.info("getCBPlanDictionaryForUserCommon: No active plans - userId={}, planYear={}", userId, planYear);
                 if (StringUtils.isNotBlank(requestedPlanYear)) {
                     response.getResult().put(planYear, buildYearResult(new LinkedHashMap<>(), new LinkedHashMap<>()));
                     fetchAndAppendPreviousYear(response, userProfile, userOrgId,
-                            CbPlanYearUtil.resolvePreviousYear(planYear));
+                            CbPlanYearUtil.resolvePreviousYear(planYear), ugVersions);
                     response.setParams(new ApiRespParam());
                     response.getParams().setStatus(Constants.SUCCESS);
                     response.setResponseCode(HttpStatus.OK);
                 } else {
                     populateEmptyResponse(response, planYear);
                 }
-                cacheResult(cacheKey, response.getResult(), isCacheEnabled.get(), versions);
+                cacheResult(cacheKey, response.getResult(), isCacheEnabled.get(), versions, ugVersions);
                 return response;
             }
             Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
             Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-            buildPlanPartitions(activePlans, userProfile, aparPlanMap, nonAparPlanMap);
+            buildPlanPartitions(activePlans, userProfile, aparPlanMap, nonAparPlanMap, ugVersions);
             Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
             Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
             enrichOrgDetails(aparPlanMap, orgDetailsMap);
@@ -158,23 +183,23 @@ public class CbPlanDictionaryServiceV4Impl {
             Map<String, Object> yearResult = buildYearResult(aparPlanMap, nonAparPlanMap);
             response.getResult().put(planYear, yearResult);
             if (StringUtils.isNotBlank(requestedPlanYear) && aparPlanMap.isEmpty() && nonAparPlanMap.isEmpty()) {
-                log.info("getCBPlanDictionaryForUser: Plans found but none accessible - userId={}, planYear={}, fetching previous year", userId, planYear);
+                log.info("getCBPlanDictionaryForUserCommon: Plans found but none accessible - userId={}, planYear={}", userId, planYear);
                 fetchAndAppendPreviousYear(response, userProfile, userOrgId,
-                        CbPlanYearUtil.resolvePreviousYear(planYear));
+                        CbPlanYearUtil.resolvePreviousYear(planYear), ugVersions);
             }
             response.setParams(new ApiRespParam());
             response.getParams().setStatus(Constants.SUCCESS);
             response.setResponseCode(HttpStatus.OK);
-            cacheResult(cacheKey, response.getResult(), isCacheEnabled.get(), versions);
-            log.info("getCBPlanDictionaryForUser: Success - userId={}, planYear={}, aparCount={}, nonAparCount={}",
+            cacheResult(cacheKey, response.getResult(), isCacheEnabled.get(), versions, ugVersions);
+            log.info("getCBPlanDictionaryForUserCommon: Success - userId={}, planYear={}, aparCount={}, nonAparCount={}",
                     userId, planYear, aparPlanMap.size(), nonAparPlanMap.size());
         } catch (IllegalArgumentException e) {
-            log.error("getCBPlanDictionaryForUser: Invalid argument", e);
+            log.error("getCBPlanDictionaryForUserCommon: Invalid argument", e);
             response.getParams().setStatus(Constants.FAILED);
             response.getParams().setErr("Invalid request parameters");
             response.setResponseCode(HttpStatus.BAD_REQUEST);
         } catch (Exception e) {
-            log.error("getCBPlanDictionaryForUser: Unexpected error", e);
+            log.error("getCBPlanDictionaryForUserCommon: Unexpected error", e);
             response.getParams().setStatus(Constants.FAILED);
             response.getParams().setErr("Failed to fetch CB Plan dictionary");
             response.setResponseCode(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -274,7 +299,7 @@ public class CbPlanDictionaryServiceV4Impl {
         }
         Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
         Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-        buildPlanPartitions(activePlans, userProfile, aparPlanMap, nonAparPlanMap);
+        buildPlanPartitions(activePlans, userProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
         Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
         Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
         enrichOrgDetails(aparPlanMap, orgDetailsMap);
@@ -469,7 +494,8 @@ public class CbPlanDictionaryServiceV4Impl {
      * so the lookup must use the plan's orgId, not the requesting user's orgId.
      */
     private Map<String, Map<String, Object>> batchFetchUserGroupsForPlans(List<Map<String, Object>> plans,
-                                                                          Map<String, Map<String, Object>> parsedContextData) {
+                                                                          Map<String, Map<String, Object>> parsedContextData,
+                                                                          Map<String, Long> ugVersions) {
         Map<String, Set<String>> orgToGroupIds = new HashMap<>();
         for (Map<String, Object> plan : plans) {
             String planOrgId = extractCreatedByOrgId(plan);
@@ -488,6 +514,10 @@ public class CbPlanDictionaryServiceV4Impl {
         int totalGroups = orgToGroupIds.values().stream().mapToInt(Set::size).sum();
         log.debug("batchFetchUserGroupsForPlans: Pre-fetching {} user groups across {} plan orgIds",
                 totalGroups, orgToGroupIds.size());
+        // Snapshot the owning orgs' user-group counters before reading the groups, so a group edit
+        // racing this request can only make the entry we cache stale, never wrongly fresh. An org
+        // already snapshotted by an earlier pass of the same request keeps its earlier (older) value.
+        versionMgr.getUserGroupVersions(orgToGroupIds.keySet()).forEach(ugVersions::putIfAbsent);
         Map<String, Map<String, Object>> groups = new HashMap<>();
         for (Map.Entry<String, Set<String>> entry : orgToGroupIds.entrySet()) {
             userGroupCacheMgrV4.fetchUserGroupsByIds(
@@ -864,12 +894,12 @@ public class CbPlanDictionaryServiceV4Impl {
      * never mutated.
      */
     private void cacheResult(String cacheKey, Map<String, Object> result, boolean isCacheEnabled,
-                             CbPlanCacheVersions versions) {
+                             CbPlanCacheVersions versions, Map<String, Long> ugVersions) {
         if (!isCacheEnabled) {
             return;
         }
         try {
-            String json = mapper.writeValueAsString(versionMgr.stamp(result, versions));
+            String json = mapper.writeValueAsString(versionMgr.stamp(result, versions, ugVersions));
             redisCacheMgr.putInCache(cacheKey, json, serverProperties.getCbPlanV4DictionaryRedisCacheTtlSeconds());
             log.debug("cacheResult: Cached dictionary result - key={}", cacheKey);
         } catch (JsonProcessingException e) {
@@ -929,7 +959,7 @@ public class CbPlanDictionaryServiceV4Impl {
      * If no plans are found for the previous year, an empty entry is still added.
      */
     private void fetchAndAppendPreviousYear(ApiResponse response, Map<String, String> userProfile,
-                                            String userOrgId, String previousYear) {
+                                            String userOrgId, String previousYear, Map<String, Long> ugVersions) {
         AtomicBoolean prevCacheEnabled = new AtomicBoolean(false);
         CbPlanCacheVersions prevVersions = versionMgr.getVersions(userOrgId,
                 userProfile.get(Constants.MINISTRY_OR_STATE_ID_RQST), previousYear);
@@ -942,7 +972,7 @@ public class CbPlanDictionaryServiceV4Impl {
         }
         Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
         Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-        buildPlanPartitions(prevPlans, userProfile, aparPlanMap, nonAparPlanMap);
+        buildPlanPartitions(prevPlans, userProfile, aparPlanMap, nonAparPlanMap, ugVersions);
         Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
         Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
         enrichOrgDetails(aparPlanMap, orgDetailsMap);
@@ -1015,9 +1045,11 @@ public class CbPlanDictionaryServiceV4Impl {
     private void buildPlanPartitions(List<Map<String, Object>> plans,
                                      Map<String, String> userProfile,
                                      Map<String, Map<String, Object>> aparPlanMap,
-                                     Map<String, Map<String, Object>> nonAparPlanMap) {
+                                     Map<String, Map<String, Object>> nonAparPlanMap,
+                                     Map<String, Long> ugVersions) {
         Map<String, Map<String, Object>> parsedContextData = parseContextDataForPlans(plans);
-        Map<String, Map<String, Object>> prefetchedUserGroups = batchFetchUserGroupsForPlans(plans, parsedContextData);
+        Map<String, Map<String, Object>> prefetchedUserGroups = batchFetchUserGroupsForPlans(plans, parsedContextData,
+                ugVersions);
         processPlans(plans, userProfile, prefetchedUserGroups, parsedContextData, aparPlanMap, nonAparPlanMap);
     }
 
@@ -1186,7 +1218,7 @@ public class CbPlanDictionaryServiceV4Impl {
         }
         Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
         Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-        buildPlanPartitions(activePlans, userProfile, aparPlanMap, nonAparPlanMap);
+        buildPlanPartitions(activePlans, userProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
         return new ArrayList<>(aparPlanMap.values());
     }
 
@@ -1231,15 +1263,6 @@ public class CbPlanDictionaryServiceV4Impl {
             }
             Map<String, String> evaluationProfile = resolveEvaluationProfile(requestData, userProfile);
             String userOrgId = evaluationProfile.get(Constants.USER_ROOT_ORG_ID);
-            String cacheKey = Constants.CB_PLAN_V4_REDIS_KEY_PREFIX + userOrgId + ":" + userId + ":" + planYear
-                    + Constants.CB_PLAN_V4_PREV_POSTING_DICT_KEY_SUFFIX;
-            Map<String, Object> cachedResult = readPreviousPostingCache(cacheKey);
-            if (MapUtils.isNotEmpty(cachedResult)) {
-                log.info("getCBPlanDictionaryForPreviousPosting: Cache hit - userId={}, orgId={}, planYear={}",
-                        userId, userOrgId, planYear);
-                populateResponseFromCache(response, cachedResult);
-                return response;
-            }
             log.info("getCBPlanDictionaryForPreviousPosting: Cache miss - userId={}, orgId={}, planYear={}",
                     userId, userOrgId, planYear);
             List<Map<String, Object>> activePlans = cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(userOrgId, planYear);
@@ -1255,12 +1278,11 @@ public class CbPlanDictionaryServiceV4Impl {
                 } else {
                     populateEmptyResponse(response, planYear);
                 }
-                writePreviousPostingCache(cacheKey, response.getResult());
                 return response;
             }
             Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
             Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-            buildPlanPartitions(activePlans, evaluationProfile, aparPlanMap, nonAparPlanMap);
+            buildPlanPartitions(activePlans, evaluationProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
             Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
             Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
             enrichOrgDetails(aparPlanMap, orgDetailsMap);
@@ -1277,7 +1299,6 @@ public class CbPlanDictionaryServiceV4Impl {
             response.setParams(new ApiRespParam());
             response.getParams().setStatus(Constants.SUCCESS);
             response.setResponseCode(HttpStatus.OK);
-            writePreviousPostingCache(cacheKey, response.getResult());
             log.info("getCBPlanDictionaryForPreviousPosting: Success - userId={}, planYear={}, aparCount={}, nonAparCount={}",
                     userId, planYear, aparPlanMap.size(), nonAparPlanMap.size());
         } catch (IllegalArgumentException e) {
@@ -1295,40 +1316,11 @@ public class CbPlanDictionaryServiceV4Impl {
     }
 
     /**
-     * Plain Redis get: returns the deserialized entry, or an empty map on a miss or malformed
-     * JSON (treated as a miss rather than failing the request).
-     */
-    private Map<String, Object> readPreviousPostingCache(String cacheKey) {
-        String cachedJson = redisCacheMgr.getFromCache(cacheKey);
-        if (StringUtils.isBlank(cachedJson)) {
-            return Collections.emptyMap();
-        }
-        try {
-            return mapper.readValue(cachedJson, MAP_TYPE_REF);
-        } catch (JsonProcessingException e) {
-            log.warn("readPreviousPostingCache: Failed to deserialize cached entry - key={}", cacheKey, e);
-            return Collections.emptyMap();
-        }
-    }
-
-    /**
-     * Plain Redis put: serializes {@code result} as-is (no version stamp) with the standard
-     * dictionary TTL. A serialization failure is logged and swallowed — caching is best-effort.
-     */
-    private void writePreviousPostingCache(String cacheKey, Map<String, Object> result) {
-        try {
-            String json = mapper.writeValueAsString(result);
-            redisCacheMgr.putInCache(cacheKey, json, serverProperties.getCbPlanV4DictionaryRedisCacheTtlSeconds());
-            log.debug("writePreviousPostingCache: Cached result - key={}", cacheKey);
-        } catch (JsonProcessingException e) {
-            log.warn("writePreviousPostingCache: Failed to serialize result for caching - key={}", cacheKey, e);
-        }
-    }
-
-    /**
-     * Overlays non-blank previousRootOrgId/previousDesignation String values onto a copy of
-     * {@code userProfile}; a non-String value is treated as absent. Returns {@code userProfile}
-     * itself, unmutated, when neither is supplied.
+     * Builds a minimal evaluation profile containing only the previous-posting fields
+     * (rootOrgId and designation). No fields from the user's current profile are carried
+     * over — criteria matching for previous posting evaluates strictly against these two
+     * fields, so plans with department/group/other criteria will not match.
+     * Returns {@code userProfile} itself, unmutated, when neither previous field is supplied.
      */
     private Map<String, String> resolveEvaluationProfile(Map<String, Object> requestData, Map<String, String> userProfile) {
         Object rawPreviousRootOrgId = requestData.get(Constants.REQUEST_PARAM_PREVIOUS_ROOT_ORG_ID);
@@ -1338,13 +1330,11 @@ public class CbPlanDictionaryServiceV4Impl {
         if (StringUtils.isBlank(previousRootOrgId) && StringUtils.isBlank(previousDesignation)) {
             return userProfile;
         }
-        Map<String, String> evaluationProfile = new HashMap<>(userProfile);
-        if (StringUtils.isNotBlank(previousRootOrgId)) {
-            evaluationProfile.put(Constants.USER_ROOT_ORG_ID, previousRootOrgId);
-        }
-        if (StringUtils.isNotBlank(previousDesignation)) {
-            evaluationProfile.put(Constants.DESIGNATION, previousDesignation);
-        }
+        Map<String, String> evaluationProfile = new HashMap<>();
+        evaluationProfile.put(Constants.USER_ROOT_ORG_ID,
+                StringUtils.isNotBlank(previousRootOrgId) ? previousRootOrgId : userProfile.get(Constants.USER_ROOT_ORG_ID));
+        evaluationProfile.put(Constants.DESIGNATION,
+                StringUtils.isNotBlank(previousDesignation) ? previousDesignation : userProfile.get(Constants.DESIGNATION));
         log.info("resolveEvaluationProfile: userId={}, currentOrgId={}, evaluatedOrgId={}, designationOverlaid={}",
                 userProfile.get(Constants.USER), userProfile.get(Constants.USER_ROOT_ORG_ID),
                 evaluationProfile.get(Constants.USER_ROOT_ORG_ID), StringUtils.isNotBlank(previousDesignation));
@@ -1368,7 +1358,7 @@ public class CbPlanDictionaryServiceV4Impl {
         }
         Map<String, Map<String, Object>> aparPlanMap = new LinkedHashMap<>();
         Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
-        buildPlanPartitions(prevPlans, evaluationProfile, aparPlanMap, nonAparPlanMap);
+        buildPlanPartitions(prevPlans, evaluationProfile, aparPlanMap, nonAparPlanMap, new HashMap<>());
         Set<String> orgIds = collectCreatedByOrgIds(aparPlanMap, nonAparPlanMap);
         Map<String, Map<String, String>> orgDetailsMap = fetchOrgDetails(orgIds);
         enrichOrgDetails(aparPlanMap, orgDetailsMap);

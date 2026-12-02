@@ -910,6 +910,7 @@ public class Constants {
     public static final String ERR_PROVIDER_NOTIFICATION_READ = "Failed to read licence notification settings";
     public static final String ERR_PROVIDER_ACCESS_VALIDATE = "Failed to validate provider access settings";
     public static final String ERR_PROVIDER_ACCESS_REBALANCE = "Failed to rebalance provider licence allocations";
+    public static final String ERR_PROVIDER_NOTIFICATION_SYNC = "Failed to sync licence alert thresholds";
     public static final String ERR_USER_GROUP_CONDITIONS_LOCKED = "Conditions of %s cannot be changed";
     public static final String ERR_USER_GROUP_REORDER = "User groups cannot be reordered; new groups are added at the end";
     public static final String SENT = "sent";
@@ -917,6 +918,7 @@ public class Constants {
     public static final String REQUEST_PARAM_PREVIOUS_DESIGNATION = "previousDesignation";
     public static final String CB_PLAN_V4_PREV_POSTING_DICT_KEY_SUFFIX = ":prevdict";
     public static final String ERR_INVALID_OR_MISSING_AUTH_TOKEN = "Invalid or missing authentication token";
+    public static final String API_PROVIDER_NOTIFICATION_SYNC = "api.accessSettings.provider.notification.sync";
 
     private Constants() {
     }

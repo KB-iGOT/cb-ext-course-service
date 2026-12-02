@@ -254,7 +254,8 @@ public class ProviderAccessSettingsServiceImpl {
     }
     String partnerId = (String) request.get(Constants.PARTNER_ID);
     try {
-      if (!isValidPartner(readContentPartnerData(partnerId), partnerId, response)) {
+      Map<String, Object> partnerData = readContentPartnerData(partnerId);
+      if (!isValidPartner(partnerData, partnerId, response)) {
         return response;
       }
       Map<String, Object> settingsRow = readSettingsRow(partnerId);
@@ -264,7 +265,8 @@ public class ProviderAccessSettingsServiceImpl {
               toRecipients((List<?>) request.getOrDefault(Constants.RECIPIENTS, List.of()), settingsRow));
       Map<String, Object> updatedColumns = new HashMap<>();
       updatedColumns.put(Constants.NOTIFICATION_DATA, objectMapper.writeValueAsString(notificationData));
-      Map<Integer, Boolean> newSentFlags = newSentFlags(request.get(Constants.THRESHOLDS), settingsRow);
+      Map<Integer, Boolean> newSentFlags = newSentFlags(request.get(Constants.THRESHOLDS), settingsRow,
+              partnerId, overAllLimitOf(partnerData));
       if (!newSentFlags.isEmpty()) {
         updatedColumns.put(Constants.ALERT_THRESHOLDS_COL, newSentFlags);
       }
@@ -368,23 +370,34 @@ public class ProviderAccessSettingsServiceImpl {
   }
 
   /**
-   * The thresholds to save, each with its sent flag (kept for a threshold still on the list, false
-   * for an added one). Empty when thresholds are left out or the list is unchanged, so the column is
-   * not rewritten and a sent flag the enrolment service sets meanwhile is not overwritten.
+   * The thresholds to save, each with its sent flag recalculated from the provider's consumption
+   * (see reachedFlags), so a threshold at or below the consumption is never emailed. Empty when
+   * thresholds are left out or the list is unchanged, so the column is not rewritten and a sent flag
+   * the enrolment service sets meanwhile is not overwritten.
    */
-  private Map<Integer, Boolean> newSentFlags(Object thresholds, Map<String, Object> settingsRow) {
+  private Map<Integer, Boolean> newSentFlags(Object thresholds, Map<String, Object> settingsRow,
+                                             String partnerId, long overAllLimit) {
     if (thresholds == null) {
       return Map.of();
     }
     Set<Integer> newThresholds = new TreeSet<>();
     ((List<?>) thresholds).forEach(threshold -> newThresholds.add((Integer) threshold));
-    Map<Integer, Boolean> sentFlags = thresholdsOf(settingsRow);
-    if (newThresholds.equals(sentFlags.keySet())) {
+    if (newThresholds.equals(thresholdsOf(settingsRow).keySet())) {
       return Map.of();
     }
-    Map<Integer, Boolean> newSentFlags = new TreeMap<>();
-    newThresholds.forEach(threshold -> newSentFlags.put(threshold, Boolean.TRUE.equals(sentFlags.get(threshold))));
-    return newSentFlags;
+    return reachedFlags(newThresholds, readConsumption(partnerId, List.of()).total(), overAllLimit);
+  }
+
+  /**
+   * Each threshold mapped to whether the consumption has reached it under the Over All Limit:
+   * true (sent, never emailed) for a threshold at or below the consumption, false (emailed when
+   * reached) for one above it.
+   */
+  private Map<Integer, Boolean> reachedFlags(Set<Integer> thresholds, long consumed, long overAllLimit) {
+    Map<Integer, Boolean> flags = new TreeMap<>();
+    thresholds.forEach(threshold ->
+            flags.put(threshold, overAllLimit > 0 && consumed * 100 >= threshold * overAllLimit));
+    return flags;
   }
 
   public ApiResponse notificationRead(String partnerId, String authToken) {
@@ -488,14 +501,7 @@ public class ProviderAccessSettingsServiceImpl {
   public ApiResponse rebalance(Map<String, Object> request) {
     log.info("ProviderAccessSettingsService::rebalance:inside");
     ApiResponse response = ApiResponse.createDefaultResponse(Constants.API_PROVIDER_ACCESS_REBALANCE);
-    List<String> errList = new ArrayList<>();
-    if (MapUtils.isEmpty(request) || !(request.get(Constants.PARTNER_ID) instanceof String partnerId)
-            || StringUtils.isBlank(partnerId)) {
-      errList.add(Constants.PARTNER_ID);
-    }
-    if (MapUtils.isEmpty(request) || !isWholeNumberAtLeast(request.get(Constants.OVER_ALL_LIMIT), 0)) {
-      errList.add(Constants.OVER_ALL_LIMIT);
-    }
+    List<String> errList = invalidPartnerAndLimitFields(request);
     if (!errList.isEmpty()) {
       setFailedResponse(response, Constants.MSG_MISSING_OR_INVALID_FIELDS + errList, HttpStatus.BAD_REQUEST);
       return response;
@@ -544,6 +550,21 @@ public class ProviderAccessSettingsServiceImpl {
       setFailedResponse(response, Constants.ERR_PROVIDER_ACCESS_REBALANCE, HttpStatus.INTERNAL_SERVER_ERROR);
       return response;
     }
+  }
+
+  /**
+   * The missing or invalid fields of a service-to-service request carrying partnerId and overAllLimit.
+   */
+  private List<String> invalidPartnerAndLimitFields(Map<String, Object> request) {
+    List<String> errList = new ArrayList<>();
+    if (MapUtils.isEmpty(request) || !(request.get(Constants.PARTNER_ID) instanceof String partnerId)
+            || StringUtils.isBlank(partnerId)) {
+      errList.add(Constants.PARTNER_ID);
+    }
+    if (MapUtils.isEmpty(request) || !isWholeNumberAtLeast(request.get(Constants.OVER_ALL_LIMIT), 0)) {
+      errList.add(Constants.OVER_ALL_LIMIT);
+    }
+    return errList;
   }
 
   /**
@@ -1033,5 +1054,45 @@ public class ProviderAccessSettingsServiceImpl {
     response.getParams().setStatus(Constants.FAILED);
     response.setResponseCode(httpStatus);
     response.getParams().setErrMsg(errorMessage);
+  }
+
+  /**
+   * Recalculates the provider's sent flags for the given (new) Over All Limit (see reachedFlags).
+   * Called by cb-pores-service when it saves a provider whose Over All Limit changed: after an
+   * increase a threshold above the consumption is emailed again when reached; after a decrease a
+   * threshold the consumption has reached is marked sent without an email. The row is written only
+   * when a flag changes.
+   */
+  public ApiResponse notificationSync(Map<String, Object> request) {
+    log.info("ProviderAccessSettingsService::notificationSync:inside");
+    ApiResponse response = ApiResponse.createDefaultResponse(Constants.API_PROVIDER_NOTIFICATION_SYNC);
+    List<String> errList = invalidPartnerAndLimitFields(request);
+    if (!errList.isEmpty()) {
+      setFailedResponse(response, Constants.MSG_MISSING_OR_INVALID_FIELDS + errList, HttpStatus.BAD_REQUEST);
+      return response;
+    }
+    String partnerId = (String) request.get(Constants.PARTNER_ID);
+    long overAllLimit = ((Number) request.get(Constants.OVER_ALL_LIMIT)).longValue();
+    try {
+      Map<String, Object> settingsRow = readSettingsRow(partnerId);
+      Map<Integer, Boolean> sentFlags = thresholdsOf(settingsRow);
+      Map<Integer, Boolean> newSentFlags = reachedFlags(sentFlags.keySet(),
+              readConsumption(partnerId, List.of()).total(), overAllLimit);
+      if (!newSentFlags.equals(sentFlags)) {
+        cassandraOperation.updateRecord(Constants.KEYSPACE_SUNBIRD_COURSE, Constants.PROVIDER_ACCESS_SETTINGS_TABLE,
+                Map.of(Constants.ALERT_THRESHOLDS_COL, newSentFlags), Map.of(Constants.PARTNER_ID_COL, partnerId));
+        settingsRow.put(Constants.ALERT_THRESHOLDS_COL, newSentFlags);
+        writeAudit(partnerId, settingsRow, Constants.AUDIT_UPDATED_BY_SYSTEM);
+      }
+      Map<String, Boolean> sent = new LinkedHashMap<>();
+      newSentFlags.forEach((threshold, isSent) -> sent.put(String.valueOf(threshold), isSent));
+      response.getResult().put(Constants.PARTNER_ID, partnerId);
+      response.getResult().put(Constants.SENT, sent);
+      return response;
+    } catch (Exception e) {
+      log.error("Error while syncing licence alert thresholds for partnerId: {}", partnerId, e);
+      setFailedResponse(response, Constants.ERR_PROVIDER_NOTIFICATION_SYNC, HttpStatus.INTERNAL_SERVER_ERROR);
+      return response;
+    }
   }
 }

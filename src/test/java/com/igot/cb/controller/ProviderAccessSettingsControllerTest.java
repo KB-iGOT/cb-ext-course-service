@@ -91,6 +91,17 @@ class ProviderAccessSettingsControllerTest {
     }
 
     @Test
+    void notificationSync() {
+        ApiResponse expected = response(HttpStatus.OK);
+        when(providerAccessSettingsService.notificationSync(REQUEST)).thenReturn(expected);
+
+        ResponseEntity<ApiResponse> result = controller.notificationSync(REQUEST);
+
+        assertEquals(HttpStatus.OK, result.getStatusCode());
+        assertSame(expected, result.getBody());
+    }
+
+    @Test
     void notificationRead() {
         ApiResponse expected = response(HttpStatus.OK);
         when(providerAccessSettingsService.notificationRead(PARTNER_ID, "token")).thenReturn(expected);

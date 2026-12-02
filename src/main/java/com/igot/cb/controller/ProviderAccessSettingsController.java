@@ -67,4 +67,10 @@ public class ProviderAccessSettingsController {
     ApiResponse response = providerAccessSettingsService.notificationRead(partnerId, authToken);
     return new ResponseEntity<>(response, response.getResponseCode());
   }
+
+  @PostMapping("/v1/notification/sync")
+  public ResponseEntity<ApiResponse> notificationSync(@RequestBody Map<String, Object> request) {
+    ApiResponse response = providerAccessSettingsService.notificationSync(request);
+    return new ResponseEntity<>(response, response.getResponseCode());
+  }
 }

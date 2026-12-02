@@ -2282,11 +2282,6 @@ class CbPlanDictionaryServiceV4ImplTest {
                 .thenReturn(Collections.emptyList());
     }
 
-    private String prevPostingCacheKey(String orgId) {
-        return Constants.CB_PLAN_V4_REDIS_KEY_PREFIX + orgId + ":" + TEST_USER_ID + ":" + TEST_PLAN_YEAR
-                + Constants.CB_PLAN_V4_PREV_POSTING_DICT_KEY_SUFFIX;
-    }
-
     @Test
     void getCBPlanDictionaryForPreviousPosting_invalidToken_returnsUnauthorized() {
         when(accessTokenValidator.fetchUserIdFromAccessToken(eq(TEST_AUTH_TOKEN), any(ApiResponse.class)))
@@ -2339,36 +2334,8 @@ class CbPlanDictionaryServiceV4ImplTest {
     }
 
     @Test
-    void getCBPlanDictionaryForPreviousPosting_cacheHit_returnsCachedResponse_withoutFetchingPlans() {
-        setupValidUserProfileMocks();
-        String cachedJson = "{\"" + TEST_PLAN_YEAR + "\":{\"aparPlanList\":{},\"nonAparPlanList\":{}}}";
-        when(redisCacheMgr.getFromCache(prevPostingCacheKey(TEST_ORG_ID))).thenReturn(cachedJson);
-
-        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
-
-        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getResult()).containsKey(TEST_PLAN_YEAR);
-        verify(redisCacheMgr, times(1)).getFromCache(prevPostingCacheKey(TEST_ORG_ID));
-        verifyNoInteractions(cbPlanCacheMgrV4);
-    }
-
-    @Test
-    void getCBPlanDictionaryForPreviousPosting_malformedCachedJson_treatedAsMiss_rebuildsFresh() {
-        setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn("{not-valid-json");
-        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR)))
-                .thenReturn(Collections.emptyList());
-
-        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
-
-        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
-        verify(cbPlanCacheMgrV4).getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR));
-    }
-
-    @Test
     void getCBPlanDictionaryForPreviousPosting_noOverlaySupplied_fetchesUsersOwnOrg() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> plan = createMockPlan("plan_own_org", false, null);
         when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR)))
@@ -2386,7 +2353,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_previousRootOrgIdSupplied_fetchesSuppliedOrgOnly_notOwnOrg() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2410,7 +2376,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_previousRootOrgIdBlank_treatedAsAbsent_fetchesOwnOrg() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2428,7 +2393,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_previousRootOrgIdNonString_treatedAsAbsent_fetchesOwnOrg() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2446,7 +2410,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_designationOverlay_matchesPlanCurrentDesignationWouldNotMatch() {
         setupUserWithDesignationMocks("Manager");
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2470,7 +2433,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_onlyDesignationSupplied_orgStaysCurrent() {
         setupUserWithDesignationMocks("Manager");
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2489,7 +2451,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     void getCBPlanDictionaryForPreviousPosting_noActivePlans_requestedPlanYearBlank_returnsEmptyLists_noPreviousYear() {
         setupValidUserProfileMocks();
         testRequest.setRequest(new HashMap<>());
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), anyString()))
                 .thenReturn(Collections.emptyList());
 
@@ -2505,7 +2466,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_noActivePlans_requestedPlanYearPresent_appendsEmptyPreviousYear() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), anyString()))
                 .thenReturn(Collections.emptyList());
 
@@ -2520,7 +2480,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_noActivePlans_previousYearHasPlans_appendsPreviousYearResult() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         String previousYear = CbPlanYearUtil.resolvePreviousYear(TEST_PLAN_YEAR);
         Map<String, Object> prevPlan = createMockPlan("plan_prev_year", false, null);
@@ -2541,7 +2500,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_plansFoundButNoneAccessible_appendsPreviousYear() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         List<Map<String, Object>> criteriaList = List.of(
                 Map.of(Constants.CRITERIA_KEY, Constants.DESIGNATION, Constants.CRITERIA_VALUE, Set.of("director")));
@@ -2566,7 +2524,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_withAparAndNonAparPlans_partitionsCorrectly() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> aparPlan = createMockPlan("plan_apar_prev", true, null);
         Map<String, Object> nonAparPlan = createMockPlan("plan_non_apar_prev", false, null);
@@ -2586,23 +2543,8 @@ class CbPlanDictionaryServiceV4ImplTest {
     }
 
     @Test
-    void getCBPlanDictionaryForPreviousPosting_cachesResult_afterSuccessfulBuild() {
-        setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
-        when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), anyString()))
-                .thenReturn(Collections.emptyList());
-
-        ApiResponse response = dictionaryService.getCBPlanDictionaryForPreviousPosting(testRequest, TEST_AUTH_TOKEN);
-
-        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
-        verify(redisCacheMgr).putInCache(eq(prevPostingCacheKey(TEST_ORG_ID)),
-                argThat(json -> json.contains(TEST_PLAN_YEAR)), anyInt());
-    }
-
-    @Test
     void getCBPlanDictionaryForPreviousPosting_unexpectedException_returnsInternalServerError() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         when(cbPlanCacheMgrV4.getCbPlanForOrgIdOnly(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR)))
                 .thenThrow(new RuntimeException("boom"));
 
@@ -2615,7 +2557,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_previousOrgSupplied_planWithDepartmentCriteria_doesNotMatch() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2639,7 +2580,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_previousOrgSupplied_planWithOnlyRootOrgCriteria_matches() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2664,7 +2604,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_previousOrgAndDesignation_planWithDesignationCriteria_matches() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2689,7 +2628,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_previousOrgAndDesignation_planWithDesignationAndDeptCriteria_doesNotMatch() {
         setupValidUserProfileMocks();
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2715,7 +2653,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_onlyDesignationSupplied_evaluationProfileContainsOnlyTwoKeys() {
         setupUserWithDesignationMocks("Manager");
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);
@@ -2740,7 +2677,6 @@ class CbPlanDictionaryServiceV4ImplTest {
     @Test
     void getCBPlanDictionaryForPreviousPosting_onlyRootOrgSupplied_designationFallsBackToCurrent_matchesDesignationPlan() {
         setupUserWithDesignationMocks("Manager");
-        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         stubOrgDetailsEmpty();
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.REQUEST_PARAM_PLAN_YEAR, TEST_PLAN_YEAR);

@@ -524,7 +524,7 @@ class ContentInfoUtilCbPlanV4Test {
     }
 
     @Test
-    void getStandaloneAssessmentIdentifiersFromSystem_returnsIdentifiers() throws Exception {
+    void getStandaloneAssessmentIdentifiersFromSystem_returnsIdentifiers() {
         when(serverProperties.getStandaloneAssessmentSearchRequest()).thenReturn("{}");
         when(serverProperties.getSbSearchServiceHost()).thenReturn("http://search");
         when(serverProperties.getSbCompositeV4Search()).thenReturn("/v4/search");
@@ -624,7 +624,7 @@ class ContentInfoUtilCbPlanV4Test {
 
         Map<String, Object> result = contentInfoUtil.getModeratedContentIdentifiers("user1", "org1");
 
-        assertThat(result.get(Constants.COUNT)).isEqualTo(1);
+        assertThat(result).containsEntry(Constants.COUNT, 1);
     }
 
     @Test
@@ -642,7 +642,7 @@ class ContentInfoUtilCbPlanV4Test {
 
         Map<String, Object> result = contentInfoUtil.getModeratedContentIdentifiers("user1", "org1");
 
-        assertThat(result.get(Constants.IDENTIFIERS)).isEqualTo(List.of(CONTENT_ID_1));
+        assertThat(result).containsEntry(Constants.IDENTIFIERS, List.of(CONTENT_ID_1));
         verify(redisCacheMgr).putInCache(anyString(), anyString());
     }
 
@@ -654,8 +654,8 @@ class ContentInfoUtilCbPlanV4Test {
 
         Map<String, Object> result = contentInfoUtil.getModeratedContentIdentifiers("user1", "org1");
 
-        assertThat(result.get(Constants.COUNT)).isEqualTo(0);
-        assertThat(result.get(Constants.IDENTIFIERS)).isEqualTo(Collections.emptyList());
+        assertThat(result).containsEntry(Constants.COUNT, 0);
+        assertThat(result).containsEntry(Constants.IDENTIFIERS, Collections.emptyList());
     }
 
 }

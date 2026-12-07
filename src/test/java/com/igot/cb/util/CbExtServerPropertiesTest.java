@@ -206,7 +206,7 @@ class CbExtServerPropertiesTest {
     }
 
     @Test
-    void testRemainingV3V4AndUserGroupGettersAndSetters() {
+    void testRemainingV3AndCassandraGettersAndSetters() {
         CbExtServerProperties properties = new CbExtServerProperties();
 
         properties.setLocalBasePath("/tmp/base");
@@ -228,21 +228,6 @@ class CbExtServerPropertiesTest {
         properties.setLmsServiceHost("http://lms-host");
         properties.setStandaloneAssessmentSearchRequest("{}");
         properties.setEnrollmentDetailsUrl("http://enrollment-details");
-        properties.setUserGroupEditUnauthorizedMsg("unauthorized");
-        properties.setUserGroupEditMissingRoleMsg("missing role");
-        properties.setCbPlanV4Keyspace("keyspace");
-        properties.setCbPlanV4PlanTable("plan_table");
-        properties.setCbPlanV4UserGroupTable("usergroup_table");
-        properties.setCbPlanV4LookupByOrgTable("lookup_org_table");
-        properties.setCbPlanV4LookupByAllOrgTable("lookup_all_org_table");
-        properties.setCbPlanV4LookupByMinistryOrStateIdTable("lookup_ministry_table");
-        properties.setCbPlanV4ContentLookupTable("content_lookup_table");
-        properties.setUserGroupAllowMultipleRootOrgIds(true);
-        properties.setUserGroupAllowEmptyRootOrgIds(true);
-        properties.setCbPlanContentSyncAsync(false);
-        properties.setCbPlanV4DictionaryRedisCacheTtlSeconds(1800);
-        properties.setCbPlanV4CaLinkedRetireWarning("warning message");
-        properties.setCbPlanV4CacheInvalidateAsync(true);
 
         assertEquals("/tmp/base", properties.getLocalBasePath());
         assertEquals("field1,field2,field3", properties.getCbPlanEnrichedContentFields());
@@ -264,6 +249,28 @@ class CbExtServerPropertiesTest {
         assertEquals("http://lms-host", properties.getLmsServiceHost());
         assertEquals("{}", properties.getStandaloneAssessmentSearchRequest());
         assertEquals("http://enrollment-details", properties.getEnrollmentDetailsUrl());
+    }
+
+    @Test
+    void testRemainingV4AndUserGroupGettersAndSetters() {
+        CbExtServerProperties properties = new CbExtServerProperties();
+
+        properties.setUserGroupEditUnauthorizedMsg("unauthorized");
+        properties.setUserGroupEditMissingRoleMsg("missing role");
+        properties.setCbPlanV4Keyspace("keyspace");
+        properties.setCbPlanV4PlanTable("plan_table");
+        properties.setCbPlanV4UserGroupTable("usergroup_table");
+        properties.setCbPlanV4LookupByOrgTable("lookup_org_table");
+        properties.setCbPlanV4LookupByAllOrgTable("lookup_all_org_table");
+        properties.setCbPlanV4LookupByMinistryOrStateIdTable("lookup_ministry_table");
+        properties.setCbPlanV4ContentLookupTable("content_lookup_table");
+        properties.setUserGroupAllowMultipleRootOrgIds(true);
+        properties.setUserGroupAllowEmptyRootOrgIds(true);
+        properties.setCbPlanContentSyncAsync(false);
+        properties.setCbPlanV4DictionaryRedisCacheTtlSeconds(1800);
+        properties.setCbPlanV4CaLinkedRetireWarning("warning message");
+        properties.setCbPlanV4CacheInvalidateAsync(true);
+
         assertEquals("unauthorized", properties.getUserGroupEditUnauthorizedMsg());
         assertEquals("missing role", properties.getUserGroupEditMissingRoleMsg());
         assertEquals("keyspace", properties.getCbPlanV4Keyspace());

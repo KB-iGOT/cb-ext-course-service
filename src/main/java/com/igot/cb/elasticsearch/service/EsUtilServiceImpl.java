@@ -99,10 +99,10 @@ public class EsUtilServiceImpl implements EsUtilService{
             }
 
             Map<String, Object> merged = new HashMap<>();
-            Map<String, Object> existingDocument = fetchExistingDocumentForMerge(index, entityId);
-            boolean existingFound = existingDocument != null;
+            Optional<Map<String, Object>> existingDocument = fetchExistingDocumentForMerge(index, entityId);
+            boolean existingFound = existingDocument.isPresent();
             if (existingFound) {
-                merged.putAll(existingDocument);
+                merged.putAll(existingDocument.get());
             }
 
             // 2. Merge (overwrite / add updated fields only)
@@ -123,19 +123,19 @@ public class EsUtilServiceImpl implements EsUtilService{
         }
     }
 
-    private Map<String, Object> fetchExistingDocumentForMerge(String index, String entityId) {
+    private Optional<Map<String, Object>> fetchExistingDocumentForMerge(String index, String entityId) {
         try {
             GetResponse<Object> existing = elasticsearchClient.get(builder -> builder.index(index).id(entityId), Object.class);
             if (existing.found()) {
                 Object src = existing.source();
                 if (src instanceof Map) {
-                    return (Map<String, Object>) src;
+                    return Optional.of((Map<String, Object>) src);
                 }
             }
         } catch (Exception getEx) {
             log.debug("ES get (for merge) failed for index={}, id={}, treating as upsert. Cause: {}", index, entityId, getEx.getMessage());
         }
-        return null;
+        return Optional.empty();
     }
 
     @Override

@@ -530,6 +530,27 @@ class RequestValidatorTest {
     }
 
     @Test
+    void testValidateContextData_notCCA_rootOrgIdCriteriaMatchedButValuesEmpty_noRootOrgIdError() {
+        Map<String, Object> criteria = new HashMap<>();
+        criteria.put(Constants.CRITERIA_KEY, Constants.ROOT_ORG_ID);
+        criteria.put(Constants.CRITERIA_VALUE, new ArrayList<>());
+        List<Map<String, Object>> criteriaList = new ArrayList<>();
+        criteriaList.add(criteria);
+        Map<String, Object> userGroup = new HashMap<>();
+        userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, criteriaList);
+        List<Map<String, Object>> userGroups = new ArrayList<>();
+        userGroups.add(userGroup);
+        Map<String, Object> accessControl = new HashMap<>();
+        accessControl.put(Constants.USER_GROUPS, userGroups);
+        Map<String, Object> contextData = new HashMap<>();
+        contextData.put(Constants.ACCESS_CONTROL, accessControl);
+        Map<String, Object> req = new HashMap<>();
+        req.put(Constants.CONTEXT_DATA_REQUEST, contextData);
+        List<String> errors = requestValidator.validateContextData(req, false, "org1");
+        assertTrue(errors.stream().anyMatch(e -> e.contains("No ROOT_ORG_ID found in criteria")));
+    }
+
+    @Test
     void testValidateContextData_isAdminBypassesRootOrgIdMismatch() {
         Map<String, Object> criteria = new HashMap<>();
         criteria.put(Constants.CRITERIA_KEY, Constants.ROOT_ORG_ID);

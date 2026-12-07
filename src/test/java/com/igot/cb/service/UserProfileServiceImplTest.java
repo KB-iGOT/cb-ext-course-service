@@ -278,4 +278,89 @@ class UserProfileServiceImplTest {
         method.invoke(userProfileService, profile, bitmap);
         assertTrue(bitmap.isEmpty());
     }
+
+    @Test
+    void testSetUserProfile_ProfileDetailsAsJsonString() throws Exception {
+        Map<String, String> userProfile = new HashMap<>();
+        Map<String, Object> userBasicProfile = new HashMap<>();
+        userBasicProfile.put("id", "user1");
+        userBasicProfile.put("rootOrgId", "org1");
+        userBasicProfile.put(Constants.PROFILE_DETAILS, "{\"profileStatus\":\"ACTIVE\"}");
+
+        var method = UserAndOrgServiceImpl.class.getDeclaredMethod(
+                "setUserProfile", Map.class, Map.class);
+        method.setAccessible(true);
+        method.invoke(userProfileService, userProfile, userBasicProfile);
+
+        assertEquals("user1", userProfile.get(Constants.USER));
+    }
+
+    @Test
+    void testApplyProfileDetails_CadreWithoutCentralDeputationKey_DefaultsToFalse() throws Exception {
+        Map<String, Object> cadreDetails = new HashMap<>();
+        cadreDetails.put(Constants.CADRE_NAME, "IAS");
+
+        Map<String, Object> profileDetails = new HashMap<>();
+        profileDetails.put(Constants.CADRE_DETAILS, cadreDetails);
+
+        Map<String, String> userProfile = new HashMap<>();
+        var method = UserAndOrgServiceImpl.class.getDeclaredMethod(
+                "applyProfileDetails", Map.class, Map.class);
+        method.setAccessible(true);
+        method.invoke(userProfileService, userProfile, profileDetails);
+
+        assertEquals("false", userProfile.get(Constants.CENTRAL_DEPUTATION));
+    }
+
+    @Test
+    void testMapUserBitMapEntry_InvalidUriValue_LogsAndReturns() throws Exception {
+        String invalidValue = "a[b]c";
+        Map<String, String> entryMap = new HashMap<>();
+        entryMap.put("key1", invalidValue);
+        Map.Entry<String, String> entry = entryMap.entrySet().iterator().next();
+        Map<String, Integer> idResultMap = new HashMap<>();
+        Map<String, String> userProfile = new HashMap<>();
+        Map<String, Integer> bitMap = new HashMap<>();
+
+        var method = UserAndOrgServiceImpl.class.getDeclaredMethod(
+                "mapUserBitMapEntry", Map.Entry.class, String.class, Map.class, Map.class, Map.class);
+        method.setAccessible(true);
+        method.invoke(userProfileService, entry, invalidValue, idResultMap, userProfile, bitMap);
+
+        assertTrue(bitMap.isEmpty());
+    }
+
+    @Test
+    void testMapUserBitMapEntry_FallbackToRawValueLookup_Succeeds() throws Exception {
+        Map<String, String> entryMap = new HashMap<>();
+        entryMap.put("key1", "raw value");
+        Map.Entry<String, String> entry = entryMap.entrySet().iterator().next();
+        Map<String, Integer> idResultMap = Map.of("raw value", 7);
+        Map<String, String> userProfile = new HashMap<>();
+        Map<String, Integer> bitMap = new HashMap<>();
+
+        var method = UserAndOrgServiceImpl.class.getDeclaredMethod(
+                "mapUserBitMapEntry", Map.Entry.class, String.class, Map.class, Map.class, Map.class);
+        method.setAccessible(true);
+        method.invoke(userProfileService, entry, "raw value", idResultMap, userProfile, bitMap);
+
+        assertEquals(7, bitMap.get("key1"));
+    }
+
+    @Test
+    void testMapUserBitMapEntry_NoMatchInIdMap_LogsWarning() throws Exception {
+        Map<String, String> entryMap = new HashMap<>();
+        entryMap.put("key1", "unmatched");
+        Map.Entry<String, String> entry = entryMap.entrySet().iterator().next();
+        Map<String, Integer> idResultMap = Map.of();
+        Map<String, String> userProfile = new HashMap<>();
+        Map<String, Integer> bitMap = new HashMap<>();
+
+        var method = UserAndOrgServiceImpl.class.getDeclaredMethod(
+                "mapUserBitMapEntry", Map.Entry.class, String.class, Map.class, Map.class, Map.class);
+        method.setAccessible(true);
+        method.invoke(userProfileService, entry, "unmatched", idResultMap, userProfile, bitMap);
+
+        assertTrue(bitMap.isEmpty());
+    }
 }

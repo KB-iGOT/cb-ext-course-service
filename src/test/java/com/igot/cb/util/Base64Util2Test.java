@@ -89,6 +89,19 @@ class Base64Util2Test {
     }
 
     @Test
+    void testCrAndNewlineEmittedWhenTailResolvesAtLineBoundary() throws Exception {
+        encoder = new Base64Util.Encoder(Base64Util.CRLF, output);
+        setField("tailLen", 1);
+        byte[] tail = new byte[2];
+        tail[0] = 0x01;
+        setField("tail", tail);
+        setField("count", 1);
+        byte[] input = {0x02, 0x03};
+        byte[] encoded = invokeProcess(input, false);
+        assertTrue(new String(encoded).contains("\r\n"));
+    }
+
+    @Test
     void testWithCRLF() throws Exception {
         encoder = new Base64Util.Encoder(Base64Util.CRLF, output);
         setField("count", 1); // Force newline

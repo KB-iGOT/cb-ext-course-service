@@ -728,4 +728,33 @@ class CbPlanServiceImplFullTest {
         assertEquals(HttpStatus.OK, response.getResponseCode());
     }
 
+    @Test
+    void testIsAuthorizedToUpdateCbPlan_notCreatorAndNoRoles_returnsFalse() {
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        existingCbPlan.put(Constants.CREATED_BY, "otherUser");
+
+        boolean result = ReflectionTestUtils.invokeMethod(cbPlanService, "isAuthorizedToUpdateCbPlan",
+                "user123", existingCbPlan, Collections.emptyList());
+
+        assertFalse(result);
+    }
+
+    @Test
+    void testRemoveStaleCustomOrgLookups_singleScope_removedEntriesPresent_callsUpsertCustomOrgLookup() {
+        ApiResponse upsertResponse = new ApiResponse();
+        upsertResponse.getParams().setStatus(Constants.SUCCESS);
+        upsertResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+        when(cassandraOperation.insertBulkRecord(anyString(), anyString(), anyList())).thenReturn(upsertResponse);
+
+        Set<String> rootOrgIdsInCriteria = new HashSet<>();
+        Set<String> existingRootOrgIdsInCriteria = new HashSet<>(Set.of("org1"));
+        ApiResponse response = new ApiResponse();
+
+        boolean result = ReflectionTestUtils.invokeMethod(cbPlanService, "removeStaleCustomOrgLookups",
+                Constants.SINGLE, rootOrgIdsInCriteria, existingRootOrgIdsInCriteria, "plan1", response);
+
+        assertTrue(result);
+        verify(cassandraOperation).insertBulkRecord(anyString(), anyString(), anyList());
+    }
+
 }

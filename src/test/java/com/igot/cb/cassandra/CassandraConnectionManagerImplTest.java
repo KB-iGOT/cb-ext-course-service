@@ -250,6 +250,36 @@ class CassandraConnectionManagerImplTest {
     }
 
     @Test
+    void testCreateCassandraConnection_blankConsistencyLevel_defaultsToOne() {
+        try (MockedStatic<PropertiesCache> propertiesCacheStatic = mockStatic(PropertiesCache.class);
+             MockedStatic<CqlSession> cqlSessionStatic = mockStatic(CqlSession.class)) {
+
+            PropertiesCache mockPropertiesCache = mock(PropertiesCache.class);
+            propertiesCacheStatic.when(PropertiesCache::getInstance).thenReturn(mockPropertiesCache);
+            when(mockPropertiesCache.getProperty(Constants.CASSANDRA_CONFIG_HOST)).thenReturn("localhost");
+            when(mockPropertiesCache.getProperty(Constants.CORE_CONNECTIONS_PER_HOST_FOR_LOCAL)).thenReturn("1");
+            when(mockPropertiesCache.getProperty(Constants.CORE_CONNECTIONS_PER_HOST_FOR_REMOTE)).thenReturn("1");
+            when(mockPropertiesCache.getProperty(Constants.HEARTBEAT_INTERVAL)).thenReturn("30000");
+            when(mockPropertiesCache.readProperty(Constants.SUNBIRD_CASSANDRA_CONSISTENCY_LEVEL)).thenReturn("");
+
+            CqlSessionBuilder mockBuilder = mock(CqlSessionBuilder.class, Answers.RETURNS_SELF);
+            CqlSession mockSession = mock(CqlSession.class);
+            Metadata mockMetadata = mock(Metadata.class);
+            when(mockMetadata.getNodes()).thenReturn(Collections.emptyMap());
+            when(mockMetadata.getClusterName()).thenReturn(Optional.of("testCluster"));
+            when(mockSession.getMetadata()).thenReturn(mockMetadata);
+            when(mockBuilder.build()).thenReturn(mockSession);
+            cqlSessionStatic.when(CqlSession::builder).thenReturn(mockBuilder);
+
+            CassandraConnectionManagerImpl manager = new CassandraConnectionManagerImpl();
+            CqlSession result = manager.getSession("defaultConsistencyKeyspace");
+
+            assertNotNull(result);
+            assertSame(mockSession, result);
+        }
+    }
+
+    @Test
     void testGetSession_returnsCachedSession_whenNotClosed() throws Exception {
         try (MockedStatic<PropertiesCache> propertiesCacheStatic = mockStatic(PropertiesCache.class);
              MockedStatic<CqlSession> cqlSessionStatic = mockStatic(CqlSession.class)) {

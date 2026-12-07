@@ -1089,4 +1089,41 @@ class CbPlanLearnerServiceImplTest {
         assertEquals("false", userProfile.get(Constants.CENTRAL_DEPUTATION_LOWER_KEY));
     }
 
+    @Test
+    void hasAccessToCbPlan_exceptionDuringEvaluation_returnsFalse() {
+        Map<String, Object> cbPlan = new HashMap<>();
+        cbPlan.put(Constants.PLAN_ID, "plan1");
+        cbPlan.put(Constants.CONTEXT_DATA_REQUEST,
+                "{\"accessControl\":{\"userGroups\":[{\"userGroupCriteriaList\":[{}]}]}}");
+
+        boolean result = ReflectionTestUtils.invokeMethod(service, "hasAccessToCbPlan", cbPlan, Map.of("dept", "Eng"));
+
+        assertFalse(result);
+    }
+
+    @Test
+    void applyOrgAdditionalProperty_emptyCustomFieldValues_doesNotModifyProfile() {
+        Map<String, Object> orgProp = new HashMap<>();
+        orgProp.put(Constants.ORGANISATION_ID, "org1");
+        orgProp.put(Constants.CUSTOM_FIELD_VALUES, Collections.emptyList());
+        Map<String, String> userProfile = new HashMap<>();
+
+        ReflectionTestUtils.invokeMethod(service, "applyOrgAdditionalProperty", orgProp, "org1", userProfile);
+
+        assertTrue(userProfile.isEmpty());
+    }
+
+    @Test
+    void getCBPlanCourseListForUser_cacheMissAndStillEmptyAfterRefresh_returnsEmptyContents() {
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        when(accessTokenValidator.fetchUserIdFromAccessToken(anyString(), any())).thenReturn("user123");
+        when(cassandraOperation.getRecordsByProperties(eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.USER), any(), any(), any()))
+                .thenReturn(new ArrayList<>());
+
+        ApiResponse response = service.getCBPlanCourseListForUser("user123", "org123");
+
+        assertEquals(Constants.SUCCESS, response.getParams().getStatus());
+        assertEquals(new HashMap<>(), response.getResult().get("contents"));
+    }
+
 }

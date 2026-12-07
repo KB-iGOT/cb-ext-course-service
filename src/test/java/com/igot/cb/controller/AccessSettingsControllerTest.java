@@ -84,6 +84,20 @@ class AccessSettingsControllerTest {
     }
 
     @Test
+    void testUpsertAdmin() {
+        Map<String, Object> input = Map.of("groupId", "g1");
+        ApiResponse mockResponse = createApiResponse("api.upsertAdmin", HttpStatus.OK, Map.of("status", "merged"));
+
+        when(accessSettingsService.adminUpsert(input)).thenReturn(mockResponse);
+
+        ResponseEntity<ApiResponse> response = accessSettingsController.upsertAdmin(input, "mock-token");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("api.upsertAdmin", response.getBody().getId());
+        assertEquals("merged", response.getBody().getResult().get("status"));
+    }
+
+    @Test
     void testMigrateAccessSettingRules() {
         ApiResponse mockResponse = createApiResponse("api.migrate", HttpStatus.NO_CONTENT, Map.of("migrated", true));
         when(accessSettingMigrationService.migrateAccessSettingRules())

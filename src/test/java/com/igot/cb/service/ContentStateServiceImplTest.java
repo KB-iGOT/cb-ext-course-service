@@ -313,6 +313,30 @@ class ContentStateServiceImplTest {
         assertSame(value, result);
     }
 
+    @Test
+    void testValidateAndConvertCompletionPercentage_doubleValue() {
+        Object result = ReflectionTestUtils.invokeMethod(
+                service, "validateAndConvertCompletionPercentage", 55.5);
+        assertEquals(55.5, (double) result);
+    }
+
+    @Test
+    void testMergeWithExistingContent_inputStatusCompleted_setsProgress100() {
+        Map<String, Object> updatedContent = new HashMap<>();
+        Map<String, Object> inputContent = new HashMap<>();
+        Map<String, Object> existingContent = new HashMap<>();
+        existingContent.put(Constants.STATUS, 1);
+        Date inputAccessTime = new Date();
+        Date inputCompletedTime = new Date();
+
+        ReflectionTestUtils.invokeMethod(service, "mergeWithExistingContent",
+                updatedContent, inputContent, existingContent, inputAccessTime, inputCompletedTime, 2);
+
+        assertEquals(2, updatedContent.get(Constants.STATUS));
+        assertEquals(100, updatedContent.get(Constants.PROGRESS));
+        assertEquals(inputCompletedTime, updatedContent.get(Constants.LAST_COMPLETED_TIME));
+    }
+
     private Object invokeConvert(Object value) {
         // Call the private static method using ReflectionTestUtils
         return ReflectionTestUtils.invokeMethod(

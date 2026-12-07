@@ -27,6 +27,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -1363,5 +1365,272 @@ class CbPlanServiceV3ImplTest {
         ApiResponse response = cbPlanService.aiCBPCreateCbPlan(apiRequest(new HashMap<>()), ORG_ID, TOKEN);
         assertEquals(Constants.FAILED, response.getParams().getStatus());
         verify(cassandraOperation, never()).insertRecord(anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    void buildUserProfile_cacheHit_withFullProfileDetails() throws Exception {
+        Map<String, Object> cadreDetails = new HashMap<>();
+        cadreDetails.put(Constants.CADRE_NAME, "IAS");
+        cadreDetails.put(Constants.CIVIL_SERVICE_NAME, "Civil Service");
+        cadreDetails.put(Constants.CADRE_BATCH, 2020);
+        cadreDetails.put(Constants.CENTRAL_DEPUTATION, true);
+
+        Map<String, Object> professionalDetail = new HashMap<>();
+        professionalDetail.put(Constants.DESIGNATION, "Manager");
+        professionalDetail.put(Constants.GROUP, "A");
+
+        Map<String, Object> profileDetails = new HashMap<>();
+        profileDetails.put(Constants.PROFILE_STATUS_KEY, "VERIFIED");
+        profileDetails.put(Constants.PROFESSIONAL_DETAILS, List.of(professionalDetail));
+        profileDetails.put(Constants.CADRE_DETAILS, cadreDetails);
+        profileDetails.put(Constants.MINISTRY_OR_STATEID, "ministry1");
+        profileDetails.put(Constants.MINISTRY_OR_STATE_ORG_NAME, "Ministry One");
+
+        Map<String, Object> basicProfile = new HashMap<>();
+        basicProfile.put(Constants.ID, USER_ID);
+        basicProfile.put(Constants.ROOT_ORG_ID, ORG_ID);
+        basicProfile.put(Constants.PROFILE_DETAILS, profileDetails);
+
+        when(redisCacheMgr.getFromCache(BASIC_PROFILE_CACHE_KEY)).thenReturn(MAPPER.writeValueAsString(basicProfile));
+        when(cassandraOperation.getRecordsByProperties(anyString(), eq(Constants.TABLE_USER_EXTENDED_PROFILE), anyMap(), anyList(), anyInt()))
+                .thenReturn(List.of(Map.of("customField", "customValue")));
+
+        ApiResponse response = ApiResponse.createDefaultResponse("test");
+        Map<String, String> result = ReflectionTestUtils.invokeMethod(cbPlanService, "buildUserProfile", USER_ID, response);
+
+        assertNotNull(result);
+        assertEquals(USER_ID, result.get(Constants.USER));
+        assertEquals(ORG_ID, result.get(Constants.USER_ROOT_ORG_ID));
+        assertEquals("Manager", result.get(Constants.DESIGNATION));
+        assertEquals("IAS", result.get(Constants.CADRE));
+        assertEquals("true", result.get(Constants.CENTRAL_DEPUTATION_LOWER_KEY));
+        assertEquals("ministry1", result.get(Constants.MINISTRY_OR_STATE_ID_RQST));
+        assertEquals("customValue", result.get("customfield"));
+    }
+
+    @Test
+    void buildUserProfile_cacheMiss_userFoundInCassandra() {
+        Map<String, Object> userRecord = new HashMap<>();
+        userRecord.put(Constants.ID, USER_ID);
+        userRecord.put(Constants.ROOT_ORG_ID, ORG_ID);
+
+        when(redisCacheMgr.getFromCache(BASIC_PROFILE_CACHE_KEY)).thenReturn(null);
+        when(cassandraOperation.getRecordsByProperties(anyString(), eq(Constants.USER), anyMap(), anyList(), anyInt()))
+                .thenReturn(List.of(userRecord));
+
+        ApiResponse response = ApiResponse.createDefaultResponse("test");
+        Map<String, String> result = ReflectionTestUtils.invokeMethod(cbPlanService, "buildUserProfile", USER_ID, response);
+
+        assertNotNull(result);
+        assertEquals(USER_ID, result.get(Constants.USER));
+    }
+
+    @Test
+    void buildUserProfile_cacheMiss_userNotFound_returnsFailure() {
+        when(redisCacheMgr.getFromCache(BASIC_PROFILE_CACHE_KEY)).thenReturn(null);
+        when(cassandraOperation.getRecordsByProperties(anyString(), eq(Constants.USER), anyMap(), anyList(), anyInt()))
+                .thenReturn(Collections.emptyList());
+
+        ApiResponse response = ApiResponse.createDefaultResponse("test");
+        Map<String, String> result = ReflectionTestUtils.invokeMethod(cbPlanService, "buildUserProfile", USER_ID, response);
+
+        assertTrue(result.isEmpty());
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+    }
+
+    @Test
+    void buildUserProfile_exceptionDuringFetch_returnsFailure() {
+        when(redisCacheMgr.getFromCache(BASIC_PROFILE_CACHE_KEY)).thenThrow(new RuntimeException("redis down"));
+
+        ApiResponse response = ApiResponse.createDefaultResponse("test");
+        Map<String, String> result = ReflectionTestUtils.invokeMethod(cbPlanService, "buildUserProfile", USER_ID, response);
+
+        assertTrue(result.isEmpty());
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+    }
+
+    @Test
+    void buildUserProfile_emptyBasicProfile_skipsProfileDetails() throws Exception {
+        when(redisCacheMgr.getFromCache(BASIC_PROFILE_CACHE_KEY)).thenReturn(MAPPER.writeValueAsString(new HashMap<>()));
+
+        ApiResponse response = ApiResponse.createDefaultResponse("test");
+        Map<String, String> result = ReflectionTestUtils.invokeMethod(cbPlanService, "buildUserProfile", USER_ID, response);
+
+        assertNotNull(result);
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void buildUserProfile_nullProfileDetails_skipsEnrichment() throws Exception {
+        Map<String, Object> basicProfile = new HashMap<>();
+        basicProfile.put(Constants.ID, USER_ID);
+        basicProfile.put(Constants.ROOT_ORG_ID, ORG_ID);
+
+        when(redisCacheMgr.getFromCache(BASIC_PROFILE_CACHE_KEY)).thenReturn(MAPPER.writeValueAsString(basicProfile));
+
+        ApiResponse response = ApiResponse.createDefaultResponse("test");
+        Map<String, String> result = ReflectionTestUtils.invokeMethod(cbPlanService, "buildUserProfile", USER_ID, response);
+
+        assertEquals(USER_ID, result.get(Constants.USER));
+        assertNull(result.get(Constants.DESIGNATION));
+    }
+
+    @Test
+    void buildUserProfile_profileDetailsAsStringJson_isParsed() throws Exception {
+        Map<String, Object> profileDetails = new HashMap<>();
+        profileDetails.put(Constants.PROFILE_STATUS_KEY, "VERIFIED");
+
+        Map<String, Object> basicProfile = new HashMap<>();
+        basicProfile.put(Constants.ID, USER_ID);
+        basicProfile.put(Constants.PROFILE_DETAILS, MAPPER.writeValueAsString(profileDetails));
+
+        when(redisCacheMgr.getFromCache(BASIC_PROFILE_CACHE_KEY)).thenReturn(MAPPER.writeValueAsString(basicProfile));
+
+        ApiResponse response = ApiResponse.createDefaultResponse("test");
+        Map<String, String> result = ReflectionTestUtils.invokeMethod(cbPlanService, "buildUserProfile", USER_ID, response);
+
+        assertEquals("VERIFIED", result.get(Constants.PROFILE_STATUS_LOWER_KEY));
+    }
+
+    @Test
+    void buildUserProfile_extendedProfileFetchThrows_isSwallowed() throws Exception {
+        Map<String, Object> basicProfile = new HashMap<>();
+        basicProfile.put(Constants.ID, USER_ID);
+        basicProfile.put(Constants.PROFILE_DETAILS, Map.of(Constants.PROFILE_STATUS_KEY, "VERIFIED"));
+
+        when(redisCacheMgr.getFromCache(BASIC_PROFILE_CACHE_KEY)).thenReturn(MAPPER.writeValueAsString(basicProfile));
+        when(cassandraOperation.getRecordsByProperties(anyString(), eq(Constants.TABLE_USER_EXTENDED_PROFILE), anyMap(), anyList(), anyInt()))
+                .thenThrow(new RuntimeException("cassandra down"));
+
+        ApiResponse response = ApiResponse.createDefaultResponse("test");
+        Map<String, String> result = ReflectionTestUtils.invokeMethod(cbPlanService, "buildUserProfile", USER_ID, response);
+
+        assertEquals(USER_ID, result.get(Constants.USER));
+    }
+
+    @Test
+    void extractDraftFields_allKnownFieldsExtracted() throws Exception {
+        Map<String, Object> draft = new HashMap<>();
+        draft.put(Constants.IS_APAR, true);
+        draft.put(Constants.ORG_SCOPE, Constants.SINGLE);
+        draft.put(Constants.NAME, "Draft Plan");
+        draft.put(Constants.CONTEXT_DATA_REQUEST, Map.of("accessControl", Map.of()));
+        draft.put(Constants.END_DATE_REQUEST, Instant.parse("2027-01-01T00:00:00Z"));
+        draft.put(Constants.ROOT_ORG_IDS_IN_CONTEXT_DATA, List.of(ORG_ID));
+        draft.put(Constants.CONTENT_LIST, List.of("content1"));
+        draft.put(Constants.PLAN_TYPE, "Mandatory");
+        draft.put("unknownField", "shouldNotBeExtracted");
+
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "extractDraftFields", draft);
+
+        assertEquals(true, result.get(Constants.IS_APAR));
+        assertEquals(Constants.SINGLE, result.get(Constants.ORG_SCOPE));
+        assertEquals("Draft Plan", result.get(Constants.NAME));
+        assertNotNull(result.get(Constants.CONTEXT_DATA_REQUEST));
+        assertNotNull(result.get(Constants.END_DATE_REQUEST));
+        assertEquals(List.of(ORG_ID), result.get(Constants.ROOT_ORG_IDS_IN_CONTEXT_DATA));
+        assertEquals(List.of("content1"), result.get(Constants.CONTENT_LIST));
+        assertEquals("Mandatory", result.get(Constants.PLAN_TYPE));
+        assertFalse(result.containsKey("unknownField"));
+    }
+
+    @Test
+    void extractDraftFields_emptyDraft_returnsEmptyMap() throws Exception {
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "extractDraftFields", new HashMap<>());
+
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void createCbPlanByAdmin_missingTargetedOrganisation_returnsBadRequest() {
+        ApiResponse response = cbPlanService.createCbPlanByAdmin(apiRequest(new HashMap<>()), TOKEN);
+
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+        assertEquals(Constants.ERR_TARGETED_ORGANISATION_REQUIRED, response.getParams().getErr());
+    }
+
+    @Test
+    void createCbPlanByAdmin_withTargetedOrganisation_delegatesToAiCbpCreate() {
+        mockValidUserAndOrg(false);
+        Map<String, Object> request = new HashMap<>();
+        request.put(Constants.TARGETED_ORGANISATION, ORG_ID);
+
+        ApiResponse response = cbPlanService.createCbPlanByAdmin(apiRequest(request), TOKEN);
+
+        assertNotNull(response);
+        assertEquals(List.of(ORG_ID), request.get(Constants.ORG_ID_LIST));
+        assertEquals(Constants.PLAN_TYPE_AI_CBP, request.get(Constants.PLAN_TYPE));
+    }
+
+    @Test
+    void publishCbPlanByAdmin_missingTargetedOrganisation_returnsBadRequest() {
+        ApiResponse response = cbPlanService.publishCbPlanByAdmin(apiRequest(new HashMap<>()), TOKEN);
+
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+        assertEquals(Constants.ERR_TARGETED_ORGANISATION_REQUIRED, response.getParams().getErr());
+    }
+
+    @Test
+    void publishCbPlanByAdmin_withTargetedOrganisation_delegatesToAiCbpPublish() {
+        Map<String, Object> request = new HashMap<>();
+        request.put(Constants.TARGETED_ORGANISATION, ORG_ID);
+        request.put(Constants.ID, PLAN_ID);
+
+        ApiResponse response = cbPlanService.publishCbPlanByAdmin(apiRequest(request), TOKEN);
+
+        assertNotNull(response);
+    }
+
+    @Test
+    void aiCBPPublishCbPlan_invalidUser_returnsWithoutPublish() {
+        when(accessTokenValidator.fetchUserIdFromAccessToken(anyString(), any())).thenReturn(null);
+
+        ApiResponse response = cbPlanService.aiCBPPublishCbPlan(
+                apiRequest(Map.of(Constants.ID, PLAN_ID)), ORG_ID, TOKEN, Collections.emptyList(), true);
+
+        assertNotNull(response);
+        verify(cassandraOperation, never()).getRecordsByProperties(
+                anyString(), eq(Constants.TABLE_CB_PLAN_V3), anyMap(), any(), any());
+    }
+
+    @Test
+    void aiCBPPublishCbPlan_missingPlanId_returnsWithoutPublish() {
+        mockAuthenticatedUser();
+
+        ApiResponse response = cbPlanService.aiCBPPublishCbPlan(
+                apiRequest(new HashMap<>()), ORG_ID, TOKEN, Collections.emptyList(), true);
+
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+    }
+
+    @Test
+    void aiCBPPublishCbPlan_planNotFound_returnsWithoutPublish() {
+        mockAuthenticatedUser();
+        when(cassandraOperation.getRecordsByProperties(
+                        anyString(), eq(Constants.TABLE_CB_PLAN_V3), anyMap(), any(), any()))
+                .thenReturn(Collections.emptyList());
+
+        ApiResponse response = cbPlanService.aiCBPPublishCbPlan(
+                apiRequest(Map.of(Constants.ID, PLAN_ID)), ORG_ID, TOKEN, Collections.emptyList(), true);
+
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+    }
+
+    @Test
+    void aiCBPPublishCbPlan_exceptionDuringFetch_isHandled() {
+        mockAuthenticatedUser();
+        when(cassandraOperation.getRecordsByProperties(
+                        anyString(), eq(Constants.TABLE_CB_PLAN_V3), anyMap(), any(), any()))
+                .thenThrow(new RuntimeException("cassandra down"));
+
+        ApiResponse response = cbPlanService.aiCBPPublishCbPlan(
+                apiRequest(Map.of(Constants.ID, PLAN_ID)), ORG_ID, TOKEN, Collections.emptyList(), true);
+
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
     }
 }

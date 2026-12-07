@@ -592,6 +592,123 @@ class CbPlanDictionaryServiceV4ImplTest {
         assertThat(nonAparList).isEmpty();
     }
 
+    @Test
+    void getComprehensiveAssessmentEligibility_invalidToken_returnsUnauthorized() {
+        ApiResponse response = dictionaryService.getComprehensiveAssessmentEligibility(TEST_CA_ID, "bad_token");
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void getComprehensiveAssessmentEligibility_userNotFound_returnsBadRequest() {
+        when(accessTokenValidator.fetchUserIdFromAccessToken(eq(TEST_AUTH_TOKEN), any(ApiResponse.class)))
+                .thenReturn(TEST_USER_ID);
+        lenient().when(userProfileRedisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        when(cassandraOperation.getRecordsByProperties(eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.USER),
+                any(Map.class), any(List.class), anyInt())).thenReturn(Collections.emptyList());
+
+        ApiResponse response = dictionaryService.getComprehensiveAssessmentEligibility(TEST_CA_ID, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void getComprehensiveAssessmentEligibility_matchInCurrentYearNonApar_returnsEligibleWithMandatoryCourses() {
+        setupValidUserProfileMocks();
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+
+        Map<String, Object> plan = createMockPlanWithCaId("plan_elig", false, TEST_CA_ID);
+        plan.put(Constants.CONTENT_LIST, new ArrayList<>(List.of(
+                Map.of(Constants.IDENTIFIER, "course_1", Constants.MANDATORY, true),
+                Map.of(Constants.IDENTIFIER, "course_2", Constants.MANDATORY, false),
+                "not_a_map")));
+        when(cbPlanCacheMgrV4.getCbPlanForAllAndOrgId(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR), any(AtomicBoolean.class), any()))
+                .thenReturn(List.of(plan));
+        lenient().when(cassandraOperation.getRecordsByProperties(any(), any(), any(), any(), isNull()))
+                .thenReturn(Collections.emptyList());
+
+        ApiResponse response = dictionaryService.getComprehensiveAssessmentEligibility(TEST_CA_ID, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getResult()).containsEntry(Constants.ELIGIBLE, true);
+        assertThat((List<String>) response.getResult().get(Constants.MANDATORY_COURSES)).containsExactly("course_1");
+    }
+
+    @Test
+    void getComprehensiveAssessmentEligibility_matchInAparPlanList_returnsEligibleWithNoMandatoryCourses() {
+        setupValidUserProfileMocks();
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+
+        Map<String, Object> plan = createMockPlanWithCaId("plan_apar_elig", true, TEST_CA_ID);
+        when(cbPlanCacheMgrV4.getCbPlanForAllAndOrgId(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR), any(AtomicBoolean.class), any()))
+                .thenReturn(List.of(plan));
+        lenient().when(cassandraOperation.getRecordsByProperties(any(), any(), any(), any(), isNull()))
+                .thenReturn(Collections.emptyList());
+
+        ApiResponse response = dictionaryService.getComprehensiveAssessmentEligibility(TEST_CA_ID, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getResult()).containsEntry(Constants.ELIGIBLE, true)
+                .containsEntry(Constants.MANDATORY_COURSES, Collections.emptyList());
+    }
+
+    @Test
+    void getComprehensiveAssessmentEligibility_noPlansInCurrentYear_returnsEligibleWithEmptyMatch() {
+        setupValidUserProfileMocks();
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        when(cbPlanCacheMgrV4.getCbPlanForAllAndOrgId(eq(TEST_ORG_ID), eq(TEST_PLAN_YEAR), any(AtomicBoolean.class), any()))
+                .thenReturn(Collections.emptyList());
+
+        ApiResponse response = dictionaryService.getComprehensiveAssessmentEligibility(TEST_CA_ID, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getResult()).containsEntry(Constants.ELIGIBLE, true)
+                .containsEntry(Constants.MANDATORY_COURSES, Collections.emptyList());
+    }
+
+    @Test
+    void getComprehensiveAssessmentEligibility_exceptionDuringFetch_returnsInternalServerError() {
+        setupValidUserProfileMocks();
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        when(cbPlanCacheMgrV4.getCbPlanForAllAndOrgId(eq(TEST_ORG_ID), anyString(), any(AtomicBoolean.class), any()))
+                .thenThrow(new RuntimeException("boom"));
+
+        ApiResponse response = dictionaryService.getComprehensiveAssessmentEligibility(TEST_CA_ID, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    @Test
+    void getComprehensiveAssessmentEligibility_cacheHitWrappedByPlanYear_usesCachedYearResult() throws Exception {
+        setupValidUserProfileMocks();
+
+        Map<String, Object> plan = createMockPlanWithCaId("plan_cached", false, TEST_CA_ID);
+        Map<String, Map<String, Object>> nonAparPlanMap = new LinkedHashMap<>();
+        nonAparPlanMap.put("plan_cached", plan);
+        Map<String, Object> cachedYearResult = buildYearResultViaReflection(new LinkedHashMap<>(), nonAparPlanMap);
+
+        Map<String, Object> cachedPayload = new LinkedHashMap<>();
+        cachedPayload.put(TEST_PLAN_YEAR, cachedYearResult);
+        cachedPayload.put(Constants.CB_PLAN_V4_CACHE_VERSIONS_KEY, Map.of("orgVer", 0, "ministryVer", 0, "allVer", 0));
+        String cachedJson = mapper.writeValueAsString(cachedPayload);
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(cachedJson);
+
+        ApiResponse response = dictionaryService.getComprehensiveAssessmentEligibility(TEST_CA_ID, TEST_AUTH_TOKEN);
+
+        assertThat(response.getResponseCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getResult()).containsEntry(Constants.ELIGIBLE, true);
+    }
+
+    private Map<String, Object> buildYearResultViaReflection(Map<String, Map<String, Object>> aparPlanMap,
+            Map<String, Map<String, Object>> nonAparPlanMap) {
+        Map<String, Object> yearResult = new LinkedHashMap<>();
+        yearResult.put(Constants.RESPONSE_KEY_APAR_PLAN_COUNT, aparPlanMap.size());
+        yearResult.put(Constants.RESPONSE_KEY_APAR_PLAN_LIST, aparPlanMap);
+        yearResult.put(Constants.RESPONSE_KEY_NON_APAR_PLAN_COUNT, nonAparPlanMap.size());
+        yearResult.put(Constants.RESPONSE_KEY_NON_APAR_PLAN_LIST, nonAparPlanMap);
+        return yearResult;
+    }
+
     private void setupValidUserProfileMocks() {
         when(accessTokenValidator.fetchUserIdFromAccessToken(eq(TEST_AUTH_TOKEN), any(ApiResponse.class)))
                 .thenReturn(TEST_USER_ID);

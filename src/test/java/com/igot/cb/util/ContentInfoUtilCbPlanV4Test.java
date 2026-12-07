@@ -654,8 +654,8 @@ class ContentInfoUtilCbPlanV4Test {
 
         Map<String, Object> result = contentInfoUtil.getModeratedContentIdentifiers("user1", "org1");
 
-        assertThat(result).containsEntry(Constants.COUNT, 0);
-        assertThat(result).containsEntry(Constants.IDENTIFIERS, Collections.emptyList());
+        assertThat(result).containsEntry(Constants.COUNT, 0)
+                .containsEntry(Constants.IDENTIFIERS, Collections.emptyList());
     }
 
 }

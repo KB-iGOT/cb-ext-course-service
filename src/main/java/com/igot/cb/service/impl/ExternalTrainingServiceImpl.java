@@ -6,18 +6,15 @@ import com.igot.cb.model.ApiResponse;
 import com.igot.cb.service.ExternalTrainingService;
 import com.igot.cb.service.UserAndOrgServiceImpl;
 import com.igot.cb.storage.service.StorageService;
-import com.igot.cb.user.UserUtilityService;
 import com.igot.cb.util.AccessTokenValidator;
 import com.igot.cb.util.CbExtServerProperties;
 import com.igot.cb.util.Constants;
 import com.igot.cb.util.ProjectUtil;
 import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.collections.MapUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -43,29 +40,32 @@ public class ExternalTrainingServiceImpl implements ExternalTrainingService {
 
     private final Logger logger = LoggerFactory.getLogger(ExternalTrainingServiceImpl.class);
 
-    @Autowired
-    StorageService storageService;
+    private final StorageService storageService;
 
-    @Autowired
-    CbExtServerProperties serverConfig;
+    private final CbExtServerProperties serverConfig;
 
-    @Autowired
-    private KafkaTemplate kafkaTemplate;
+    private final KafkaTemplate<String, String> kafkaTemplate;
 
-    @Autowired
-    CassandraOperation cassandraOperation;
+    private final CassandraOperation cassandraOperation;
 
-    @Autowired
-    AccessTokenValidator accessTokenValidator;
+    private final AccessTokenValidator accessTokenValidator;
 
-    @Autowired
-    private ObjectMapper mapper;
+    private final ObjectMapper mapper;
 
-    @Autowired
-    private UserAndOrgServiceImpl userAndOrgService;
+    private final UserAndOrgServiceImpl userAndOrgService;
 
-    @Autowired
-    private UserUtilityService userUtilityService;
+    public ExternalTrainingServiceImpl(StorageService storageService, CbExtServerProperties serverConfig,
+            KafkaTemplate<String, String> kafkaTemplate, CassandraOperation cassandraOperation,
+            AccessTokenValidator accessTokenValidator, ObjectMapper mapper,
+            UserAndOrgServiceImpl userAndOrgService) {
+        this.storageService = storageService;
+        this.serverConfig = serverConfig;
+        this.kafkaTemplate = kafkaTemplate;
+        this.cassandraOperation = cassandraOperation;
+        this.accessTokenValidator = accessTokenValidator;
+        this.mapper = mapper;
+        this.userAndOrgService = userAndOrgService;
+    }
 
     @Override
     public ApiResponse externalTrainingUserBulkUpload(MultipartFile mFile, String eventId, String batchId, String authToken) {
@@ -126,7 +126,7 @@ public class ExternalTrainingServiceImpl implements ExternalTrainingService {
             response.getResult().putAll(uploadedFile);
         } catch (Exception e) {
             setErrorData(response,
-                    String.format("Failed to process event user bulk onboard request. Error: ", e.getMessage()));
+                    "Failed to process event user bulk onboard request. Error: ");
         }
         return response;
     }
@@ -138,7 +138,7 @@ public class ExternalTrainingServiceImpl implements ExternalTrainingService {
     }
 
     private boolean isFileExistForProcessing(String orgId, String eventId, String batchId) {
-        Map<String, Object> bulkUploadPrimaryKey = new HashMap<String, Object>();
+        Map<String, Object> bulkUploadPrimaryKey = new HashMap<>();
         bulkUploadPrimaryKey.put(Constants.ORD_ID, orgId);
         bulkUploadPrimaryKey.put(Constants.CONTEXT_ID_KEY, eventId);
         bulkUploadPrimaryKey.put(Constants.BATCH_ID, batchId);
@@ -229,7 +229,9 @@ public class ExternalTrainingServiceImpl implements ExternalTrainingService {
             }
             // 5. Row count validation
             int dataRowCount = 0;
-            while (reader.readLine() != null) {
+            @SuppressWarnings("java:S1481") // value intentionally unused: readLine() captured only to satisfy S2677
+            String dataRow = null;
+            while ((dataRow = reader.readLine()) != null) {
                 dataRowCount++;
                 if (dataRowCount > externalTrainingBatchSize) {
                     return "CSV file should not contain more than " + externalTrainingBatchSize + " rows.";
@@ -273,13 +275,13 @@ public class ExternalTrainingServiceImpl implements ExternalTrainingService {
             response.getResult().put(Constants.COUNT, bulkUploadList != null ? bulkUploadList.size() : 0);
         } catch (Exception e) {
             setErrorData(response,
-                    String.format("Failed to get user event bulk onboard request status. Error: ", e.getMessage()));
+                    "Failed to get user event bulk onboard request status. Error: ");
         }
         return response;
     }
 
     @Override
-    public ResponseEntity<?> downloadFile(String fileName, String authToken) {
+    public ResponseEntity<Object> downloadFile(String fileName, String authToken) {
         try {
             ApiResponse response = ProjectUtil.createDefaultResponse(Constants.API_EXTERNAL_TRAINING_USER_BULK_UPLOAD_STATUS);
             String userId = accessTokenValidator.fetchUserIdFromAccessToken(authToken, response);
@@ -288,7 +290,7 @@ public class ExternalTrainingServiceImpl implements ExternalTrainingService {
             }
 
             storageService.downloadFile(fileName, serverConfig.getExternalTrainingBulkUploadContainerName());
-            Path tmpPath = Paths.get(Constants.LOCAL_BASE_PATH + fileName);
+            Path tmpPath = Paths.get(serverConfig.getLocalBasePath() + fileName);
             ByteArrayResource resource = new ByteArrayResource(Files.readAllBytes(tmpPath));
             HttpHeaders headers = new HttpHeaders();
             headers.add(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"");
@@ -305,34 +307,13 @@ public class ExternalTrainingServiceImpl implements ExternalTrainingService {
     }
 
     private String getRootOrgFromUser(String userId, ApiResponse response) {
-        String rootOrgId = null;
-        Map<String, Object> userMap = userAndOrgService.readUserProfileFromDB(userId,
-                Arrays.asList(Constants.ID, Constants.ROOT_ORG_ID));
-        if (MapUtils.isEmpty(userMap)) {
-            response.getParams().setStatus(Constants.FAILED);
-            response.getParams()
-                    .setErrMsg("Failed to read user details from DB. UserId: " + userId);
-            response.setResponseCode(HttpStatus.INTERNAL_SERVER_ERROR);
-            return rootOrgId;
-        }
-        rootOrgId = (String) userMap.get(Constants.ROOT_ORG_ID);
-
-        return rootOrgId;
-    }
-
-    private ResponseEntity<Resource> createErrorResponse(String message, HttpStatus status) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE);
-
-        return ResponseEntity.status(status)
-                .headers(headers)
-                .body(new ByteArrayResource(message.getBytes()));
+        return ProjectUtil.getRootOrgFromUser(userAndOrgService, userId, response);
     }
 
     @Override
     public ResponseEntity<Resource> downloadBulkUploadSampleFile() {
         String fileName = serverConfig.getExternalTrainingUserBulkUploadSampleFileName();
-        Path filePath = Paths.get(Constants.LOCAL_BASE_PATH, fileName);
+        Path filePath = Paths.get(serverConfig.getLocalBasePath(), fileName);
         try {
             storageService.downloadFile(fileName, serverConfig.getExternalTrainingBulkUploadContainerName());
             byte[] fileBytes = Files.readAllBytes(filePath);

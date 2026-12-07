@@ -1,6 +1,7 @@
 package com.igot.cb.util;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -9,6 +10,7 @@ import java.util.List;
 public class Constants {
 
     public static final String KEYSPACE_SUNBIRD = "sunbird";
+    public static final int MAX_BITSET_INDEX = 1_000_000;
     public static final String CORE_CONNECTIONS_PER_HOST_FOR_LOCAL = "coreConnectionsPerHostForLocal";
     public static final String CORE_CONNECTIONS_PER_HOST_FOR_REMOTE = "coreConnectionsPerHostForRemote";
     public static final String MAX_CONNECTIONS_PER_HOST_FOR_LOCAL = "maxConnectionsPerHostForLocal";
@@ -112,7 +114,6 @@ public class Constants {
     public static final String COMMENT = "comment";
     public static final String ALL = "All";
     public static final String END_DATE_REQUEST = "endDate";
-    public static String CommunityId = "communityId";
     public static final String ALREADY_JOINED_COMMUNITY = "This user is already joined this community";
     public static final String API_COMMUNITY_JOIN = "api.community.join";
     public static final String API_COMMUNITY_LIST_USER = "api.community.list.of.joined";
@@ -189,7 +190,7 @@ public class Constants {
     public static final String REPORTED = "reported";
     public static final String COMMUNITY_REPORT_FAILED = "Failed to report discussion";
     public static final String REPORTED_BY = "reportedBy";
-    public static final String _DOC = "_doc";
+    public static final String DOC_TYPE = "_doc";
     public static final String DISCUSSION_COMMUNITY_KEY = "discussionCommunities";
     public static final String COMMUNITY_UPLOAD_FILE = "api.community.uploadFile";
     public static final String COMMUNITY_FILE_EMPTY = "File is empty";
@@ -258,9 +259,9 @@ public class Constants {
     public static final String MDO_LEADER_NAME = "mdo_leader_name";
     public static final String COMMUNITY_NAME_TAG = "community_name";
     public static final String MODERATOR_NAME = "moderator_name";
-    public static String CommunityCreationAllowed = "isCommunityCreationAllowed";
-    public static String CREATE_ERROR_MSG_WITHIN_COMMUNITY = "A community with this name already exists. Please choose a different name to continue.";
-    public static String CREATE_ERROR_MSG_COMMUNITY="Community name already exists. Do you still want to continue?";
+    public static final String COMMUNITY_CREATION_ALLOWED = "isCommunityCreationAllowed";
+    public static final String CREATE_ERROR_MSG_WITHIN_COMMUNITY = "A community with this name already exists. Please choose a different name to continue.";
+    public static final String CREATE_ERROR_MSG_COMMUNITY = "Community name already exists. Do you still want to continue?";
     public static final String TRUE = "True";
     public static final String REDIS_DATA_TEMPLATE = "redisDataTemplate";
     public static final String SEARCH_RESULT_REDIS_TEMPLATE = "searchResultRedisTemplate";
@@ -365,7 +366,11 @@ public class Constants {
     public static final String CB_RETIRE = "RETIRE";
     public static final String CB_PUBLISHED_AT = "publishedat";
     public static final String API_CB_PLAN_READ_BY_ID = "api.cb.plan.v2.read.byId";
-    public static final List<String> DECRYPTED_FIELDS = Arrays.asList("phone", "email");
+    private static final List<String> DECRYPTED_FIELDS = Arrays.asList("phone", EMAIL);
+
+    public static List<String> getDecryptedFields() {
+        return Collections.unmodifiableList(DECRYPTED_FIELDS);
+    }
     public static final String FIRSTNAME = "firstName";
     public static final String CREATED_BY_NAME = "createdByName";
     public static final String COMPETENCIES_V5 = "competencies_v5";
@@ -379,8 +384,12 @@ public class Constants {
     public static final String CREATOR_LOGO = "creatorLogo";
     public static final String LANGUAGE_MAP_V1 = "languageMapV1";
     public static final String CIPHER_ALGORITHM = "AES";
-    public static final byte[] CIPHER_KEY = new byte[] { 'T', 'h', 'i', 's', 'A', 's', 'I', 'S', 'e', 'r', 'c', 'e',
+    private static final byte[] CIPHER_KEY = new byte[] { 'T', 'h', 'i', 's', 'A', 's', 'I', 'S', 'e', 'r', 'c', 'e',
             'K', 't', 'e', 'y' };
+
+    public static byte[] getCipherKey() {
+        return CIPHER_KEY.clone();
+    }
     public static final String CREATED_AT_REQ = "createdat";
     public static final String PUBLISHED_AT= "publishedAt";
     public static final String NUMBER = "number";
@@ -470,7 +479,7 @@ public class Constants {
     public static final String BP_ASSIGNMENT_UPLOAD = "BP_ASSIGNMENT_UPLOAD";
     public static final String BP_ASSIGNMENT_EVALUATE = "BP_ASSIGNMENT_EVALUATE";
     public static final String BP_ASSIGNMENT_SUBMIT = "BP_ASSIGNMENT_SUBMIT";
-    public static final String HTMLTemplate = "HTMLTemplate";
+    public static final String HTML_TEMPLATE = "HTMLTemplate";
 
     public static final String ACCESS_SETTINGS_ENABLED ="accessSettingsEnabled";
     public static final String PROFILE_DETAILS_LOWERCASE = "profiledetails";
@@ -570,7 +579,6 @@ public class Constants {
     public static final String SUCCESSFUL_UPPERCASE = "SUCCESSFUL";
     public static final String FAILED_UPPERCASE = "FAILED";
     public static final String STATUS_IN_PROGRESS_UPPERCASE = "IN-PROGRESS";
-    public static final String LOCAL_BASE_PATH= "/tmp/";
     public static final String ENROLLED_DATE_KEY_LOWER = "enrolled_date";
     public static final String DATE_TIME = "dateTime";
     public static final String EVENT_BATCH_TABLE_NAME = "event_batch";

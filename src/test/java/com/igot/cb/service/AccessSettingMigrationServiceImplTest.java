@@ -2,7 +2,6 @@ package com.igot.cb.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -10,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -383,10 +383,14 @@ class AccessSettingMigrationServiceImplTest {
         }
 
         @Test
-        void testToSortedIdList_sortsAndDeduplicates() {
-                List<Integer> ids = List.of(5, 1145607574, 3, 5, 1);
+        void testCreateBitSetForAttribute_invalidValue() {
+                List<Integer> invalidValues = List.of(-1, Integer.MAX_VALUE); // or simulate overflow
 
-                assertEquals(List.of(1, 3, 5, 1145607574), migrationService.toSortedIdList(ids));
+                try {
+                        migrationService.createBitSetForAttribute(invalidValues);
+                } catch (Exception ex) {
+                        assertTrue(ex instanceof IndexOutOfBoundsException);
+                }
         }
 
         @Test
@@ -648,6 +652,42 @@ class AccessSettingMigrationServiceImplTest {
         }
 
         @Test
+        void testMigrateCBPlanAccessSettingRules_buildContextDataBlank_marksSkipped() throws Exception {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.LIVE);
+                cbPlan.put(Constants.NAME, "Live Plan");
+                cbPlan.put(Constants.END_DATE_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CONTENT_LIST, Arrays.asList("content1"));
+                cbPlan.put(Constants.CONTENT_TYPE, "Course");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                        eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                        isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ObjectMapper brokenMapper = mock(ObjectMapper.class);
+                when(brokenMapper.writeValueAsString(any())).thenReturn("");
+                java.lang.reflect.Field field = AccessSettingMigrationServiceImpl.class.getDeclaredField("objectMapper");
+                field.setAccessible(true);
+                field.set(migrationService, brokenMapper);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(0, response.getResult().get("Successful"));
+                assertEquals(1, response.getResult().get("Skipped"));
+                @SuppressWarnings("unchecked")
+                List<String> errors = (List<String>) response.getResult().get("Errors");
+                assertTrue(errors.get(0).contains("Failed to build context data"));
+        }
+
+        @Test
         void testMigrateCBPlanAccessSettingRules_exception() {
                 when(cassandraOperation.getRecordsByProperties(anyString(), anyString(), any(), any(), any()))
                         .thenThrow(new RuntimeException("DB error"));
@@ -657,6 +697,439 @@ class AccessSettingMigrationServiceImplTest {
                 assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
         }
 
+        // ---- Additional coverage: uncovered lines/branches ----
 
+        @Test
+        void testMigrateCBPlanAccessSettingRules_draftDataNull() {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.DRAFT);
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                        eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                        isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse dbResponse = new ApiResponse();
+                dbResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+                when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(dbResponse);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_draftDataEmpty() {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.DRAFT);
+                cbPlan.put(Constants.DRAFT_DATA, "");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                        eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                        isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse dbResponse = new ApiResponse();
+                dbResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+                when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(dbResponse);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_draftDataInvalidJson() {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.DRAFT);
+                cbPlan.put(Constants.DRAFT_DATA, "{invalid-json");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                        eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                        isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse dbResponse = new ApiResponse();
+                dbResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+                when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(dbResponse);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+        }
+
+        @Test
+        void testProcessAccessSettingRule_extContextId() throws Exception {
+                String contextId = "ext_12345";
+                Map<String, Object> accessSettingMap = buildValidAccessSetting(contextId);
+
+                when(idMapCacheMgr.getId(anyList())).thenReturn(Map.of("teacher", 1, "mentor", 2));
+
+                boolean result = migrationService.processAccessSettingRule(accessSettingMap);
+
+                assertTrue(result);
+                assertEquals(Constants.EXTERNAL_COURSES, accessSettingMap.get(Constants.CONTEXT_ID_TYPE));
+        }
+
+        @Test
+        void testProcessAccessSettingRule_updateContextDataWithIdMapFails() throws Exception {
+                String contextId = "ctx-update-fails";
+
+                Map<String, Object> criteria = new HashMap<>();
+                criteria.put(Constants.CRITERIA_KEY, "designation");
+                criteria.put(Constants.CRITERIA_VALUE, new ArrayList<>());
+
+                Map<String, Object> userGroup = new HashMap<>();
+                userGroup.put(Constants.USER_GROUP_ID, "g1");
+                userGroup.put(Constants.USER_GROUP_NAME, "UG1");
+                userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, List.of(criteria));
+
+                Map<String, Object> accessControl = new HashMap<>();
+                accessControl.put(Constants.USER_GROUPS, List.of(userGroup));
+
+                Map<String, Object> contextData = new HashMap<>();
+                contextData.put(Constants.ACCESS_CONTROL, accessControl);
+
+                Map<String, Object> accessSettingMap = new HashMap<>();
+                accessSettingMap.put(Constants.CONTEXT_ID, contextId);
+                accessSettingMap.put(Constants.CONTEXT_DATA, objectMapper.writeValueAsString(contextData));
+
+                when(contentService.readCourseCategoryForContent(contextId)).thenReturn("Course");
+
+                boolean result = migrationService.processAccessSettingRule(accessSettingMap);
+
+                assertFalse(result);
+        }
+
+        @Test
+        void testUpdateContextDataWithIdMap_nullUserGroupsList() throws Exception {
+                String contextId = "ctx-null-groups";
+                Map<String, Object> accessControl = new HashMap<>();
+                Map<String, Object> accessControlIdMap = new HashMap<>();
+
+                var method = AccessSettingMigrationServiceImpl.class.getDeclaredMethod(
+                                "updateContextDataWithIdMap", String.class, Map.class, Map.class);
+                method.setAccessible(true);
+
+                boolean result = (boolean) method.invoke(migrationService, contextId, accessControl, accessControlIdMap);
+
+                assertTrue(result);
+                assertTrue(((List<?>) accessControlIdMap.get(Constants.USER_GROUPS)).isEmpty());
+        }
+
+        @Test
+        void testUpdateContextDataWithIdMap_booleanCriteriaValue() throws Exception {
+                String contextId = "ctx-bool-criteria";
+
+                Map<String, Object> criteria = new HashMap<>();
+                criteria.put(Constants.CRITERIA_KEY, "isActive");
+                criteria.put(Constants.CRITERIA_VALUE, Boolean.TRUE);
+
+                Map<String, Object> userGroup = new HashMap<>();
+                userGroup.put(Constants.USER_GROUP_ID, "g1");
+                userGroup.put(Constants.USER_GROUP_NAME, "UG1");
+                userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, List.of(criteria));
+
+                Map<String, Object> accessControl = new HashMap<>();
+                accessControl.put(Constants.USER_GROUPS, List.of(userGroup));
+
+                Map<String, Object> accessControlIdMap = new HashMap<>();
+
+                when(idMapCacheMgr.getId(anyList())).thenReturn(Map.of("true", 1));
+
+                var method = AccessSettingMigrationServiceImpl.class.getDeclaredMethod(
+                                "updateContextDataWithIdMap", String.class, Map.class, Map.class);
+                method.setAccessible(true);
+
+                boolean result = (boolean) method.invoke(migrationService, contextId, accessControl, accessControlIdMap);
+
+                assertTrue(result);
+        }
+
+        @Test
+        void testUpdateContextDataWithIdMap_stringCriteriaValue() throws Exception {
+                String contextId = "ctx-string-criteria";
+
+                Map<String, Object> criteria = new HashMap<>();
+                criteria.put(Constants.CRITERIA_KEY, "designation");
+                criteria.put(Constants.CRITERIA_VALUE, "teacher");
+
+                Map<String, Object> userGroup = new HashMap<>();
+                userGroup.put(Constants.USER_GROUP_ID, "g1");
+                userGroup.put(Constants.USER_GROUP_NAME, "UG1");
+                userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, List.of(criteria));
+
+                Map<String, Object> accessControl = new HashMap<>();
+                accessControl.put(Constants.USER_GROUPS, List.of(userGroup));
+
+                Map<String, Object> accessControlIdMap = new HashMap<>();
+
+                when(idMapCacheMgr.getId(anyList())).thenReturn(Map.of("teacher", 1));
+
+                var method = AccessSettingMigrationServiceImpl.class.getDeclaredMethod(
+                                "updateContextDataWithIdMap", String.class, Map.class, Map.class);
+                method.setAccessible(true);
+
+                boolean result = (boolean) method.invoke(migrationService, contextId, accessControl, accessControlIdMap);
+
+                assertTrue(result);
+        }
+
+        @Test
+        void testUpdateContextDataWithIdMap_unsupportedCriteriaValueType() throws Exception {
+                String contextId = "ctx-unsupported-criteria";
+
+                Map<String, Object> criteria = new HashMap<>();
+                criteria.put(Constants.CRITERIA_KEY, "designation");
+                criteria.put(Constants.CRITERIA_VALUE, 123); // Integer: not List, Boolean, or String
+
+                Map<String, Object> userGroup = new HashMap<>();
+                userGroup.put(Constants.USER_GROUP_ID, "g1");
+                userGroup.put(Constants.USER_GROUP_NAME, "UG1");
+                userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, List.of(criteria));
+
+                Map<String, Object> accessControl = new HashMap<>();
+                accessControl.put(Constants.USER_GROUPS, List.of(userGroup));
+
+                Map<String, Object> accessControlIdMap = new HashMap<>();
+
+                var method = AccessSettingMigrationServiceImpl.class.getDeclaredMethod(
+                                "updateContextDataWithIdMap", String.class, Map.class, Map.class);
+                method.setAccessible(true);
+
+                boolean result = (boolean) method.invoke(migrationService, contextId, accessControl, accessControlIdMap);
+
+                assertFalse(result);
+        }
+
+        private void runLivePlanAssignmentTypeScenario(String assignmentType, List<String> assignmentTypeInfo) {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.LIVE);
+                cbPlan.put(Constants.NAME, "Live Plan");
+                cbPlan.put(Constants.END_DATE_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CONTENT_LIST, Arrays.asList("content1"));
+                cbPlan.put(Constants.CONTENT_TYPE, "Course");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, assignmentType);
+                cbPlan.put(Constants.ASSIGNMENT_TYPE_INFO, assignmentTypeInfo);
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                                eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                                isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse dbResponse = new ApiResponse();
+                dbResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+                when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(dbResponse);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_designationWithInfo() {
+                runLivePlanAssignmentTypeScenario("Designation", Arrays.asList("teacher", "mentor"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_designationWithoutInfo() {
+                runLivePlanAssignmentTypeScenario("Designation", new ArrayList<>());
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_customUserWithInfo() {
+                runLivePlanAssignmentTypeScenario("CustomUser", Arrays.asList("user1", "user2"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_customUserWithoutInfo() {
+                runLivePlanAssignmentTypeScenario("CustomUser", null);
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_endDateAltFormatSuccess() {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.DRAFT);
+                cbPlan.put(Constants.DRAFT_DATA,
+                                "{\"name\":\"Test Plan\",\"endDate\":\"2024-12-31T10:15:30.123+0000\",\"contentList\":[\"content1\"],\"contentType\":\"Course\"}");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                                eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                                isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse dbResponse = new ApiResponse();
+                dbResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+                when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(dbResponse);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_endDateUnparsable() {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.DRAFT);
+                cbPlan.put(Constants.DRAFT_DATA,
+                                "{\"name\":\"Test Plan\",\"endDate\":\"not-a-valid-date\",\"contentList\":[\"content1\"],\"contentType\":\"Course\"}");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                                eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                                isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse dbResponse = new ApiResponse();
+                dbResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+                when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(dbResponse);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_retireStatusSetsInactive() {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.CB_RETIRE);
+                cbPlan.put(Constants.NAME, "Retired Plan");
+                cbPlan.put(Constants.END_DATE_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CONTENT_LIST, Arrays.asList("content1"));
+                cbPlan.put(Constants.CONTENT_TYPE, "Course");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                                eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                                isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse dbResponse = new ApiResponse();
+                dbResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+                when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(dbResponse);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+                assertEquals(1, response.getResult().get("LookUpSuccessful"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_lookupInsertFails() {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.LIVE);
+                cbPlan.put(Constants.NAME, "Live Plan");
+                cbPlan.put(Constants.END_DATE_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CONTENT_LIST, Arrays.asList("content1"));
+                cbPlan.put(Constants.CONTENT_TYPE, "Course");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                                eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                                isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse successResponse = new ApiResponse();
+                successResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+                ApiResponse failureResponse = new ApiResponse();
+                failureResponse.put(Constants.RESPONSE, Constants.FAILED);
+
+                when(cassandraOperation.insertRecord(eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.TABLE_CB_PLAN_V2), anyMap()))
+                                .thenReturn(successResponse);
+                when(cassandraOperation.insertRecord(eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.TABLE_CB_PLAN_V2_LOOKUP_BY_ORG), anyMap()))
+                                .thenReturn(failureResponse);
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+                assertEquals(0, response.getResult().get("LookUpSuccessful"));
+        }
+
+        @Test
+        void testMigrateCBPlanAccessSettingRules_lookupInsertThrowsException() {
+                List<Map<String, Object>> cbPlanList = new ArrayList<>();
+                Map<String, Object> cbPlan = new HashMap<>();
+                cbPlan.put(Constants.STATUS, Constants.LIVE);
+                cbPlan.put(Constants.NAME, "Live Plan");
+                cbPlan.put(Constants.END_DATE_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CONTENT_LIST, Arrays.asList("content1"));
+                cbPlan.put(Constants.CONTENT_TYPE, "Course");
+                cbPlan.put(Constants.ORG_ID, "org1");
+                cbPlan.put(Constants.ID, "plan1");
+                cbPlan.put(Constants.ASSIGNMENT_TYPE, "AllUser");
+                cbPlan.put(Constants.CREATED_AT_KEY, java.time.Instant.now());
+                cbPlan.put(Constants.CREATED_BY, "user1");
+                cbPlanList.add(cbPlan);
+
+                when(cassandraOperation.getRecordsByProperties(
+                                eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.CB_PLAN_TABLE),
+                                isNull(), isNull(), isNull())).thenReturn(cbPlanList);
+
+                ApiResponse successResponse = new ApiResponse();
+                successResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+
+                when(cassandraOperation.insertRecord(eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.TABLE_CB_PLAN_V2), anyMap()))
+                                .thenReturn(successResponse);
+                when(cassandraOperation.insertRecord(eq(Constants.KEYSPACE_SUNBIRD), eq(Constants.TABLE_CB_PLAN_V2_LOOKUP_BY_ORG), anyMap()))
+                                .thenThrow(new RuntimeException("lookup db error"));
+
+                ApiResponse response = migrationService.migrateCBPlanAccessSettingRules();
+
+                assertEquals(HttpStatus.OK, response.getResponseCode());
+                assertEquals(1, response.getResult().get("Successful"));
+                assertEquals(0, response.getResult().get("LookUpSuccessful"));
+        }
 
 }

@@ -7,7 +7,6 @@ import com.igot.cb.util.ProjectUtil;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -19,6 +18,7 @@ import scala.Option;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -26,10 +26,14 @@ import java.util.Map;
 public class StorageServiceImpl implements StorageService {
 
     private final Logger logger = LoggerFactory.getLogger(getClass().getName());
+    private static final String FAILED_TO_UPLOAD_FILE_MSG = "Failed to upload file. Exception: ";
     private BaseStorageService storageService = null;
 
-    @Autowired
-    private CbExtServerProperties serverProperties;
+    private final CbExtServerProperties serverProperties;
+
+    public StorageServiceImpl(CbExtServerProperties serverProperties) {
+        this.serverProperties = serverProperties;
+    }
 
     @PostConstruct
     public void init() {
@@ -50,21 +54,27 @@ public class StorageServiceImpl implements StorageService {
         File file = null;
         try {
             file = new File(System.currentTimeMillis() + "_" + mFile.getOriginalFilename());
-            file.createNewFile();
+            if (!file.createNewFile()) {
+                logger.warn("File already existed and was reused for upload: {}", file.getName());
+            }
             // Use try-with-resources to ensure FileOutputStream is closed
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 fos.write(mFile.getBytes());
             }
             return uploadFile(file, cloudFolderName, containerName);
         } catch (Exception e) {
-            logger.error("Failed to upload file. Exception: ", e);
+            logger.error(FAILED_TO_UPLOAD_FILE_MSG, e);
             response.getParams().setStatus(Constants.FAILED);
-            response.getParams().setErrMsg("Failed to upload file. Exception: " + e.getMessage());
+            response.getParams().setErrMsg(FAILED_TO_UPLOAD_FILE_MSG + e.getMessage());
             response.setResponseCode(HttpStatus.INTERNAL_SERVER_ERROR);
             return response;
         } finally {
             if (file != null && file.exists()) {
-                file.delete();
+                try {
+                    Files.delete(file.toPath());
+                } catch (IOException deleteEx) {
+                    logger.warn("Failed to delete temporary file: {}", file.getName());
+                }
             }
         }
     }
@@ -82,14 +92,18 @@ public class StorageServiceImpl implements StorageService {
             response.getResult().putAll(uploadedFile);
             return response;
         } catch (Exception e) {
-            logger.error("Failed to upload file. Exception: ", e);
+            logger.error(FAILED_TO_UPLOAD_FILE_MSG, e);
             response.getParams().setStatus(Constants.FAILED);
-            response.getParams().setErrMsg("Failed to upload file. Exception: " + e.getMessage());
+            response.getParams().setErrMsg(FAILED_TO_UPLOAD_FILE_MSG + e.getMessage());
             response.setResponseCode(HttpStatus.INTERNAL_SERVER_ERROR);
             return response;
         } finally {
             if (file != null) {
-                file.delete();
+                try {
+                    Files.delete(file.toPath());
+                } catch (IOException deleteEx) {
+                    logger.warn("Failed to delete temporary file: {}", file.getName());
+                }
             }
         }
     }
@@ -101,6 +115,7 @@ public class StorageServiceImpl implements StorageService {
                 storageService = null;
             }
         } catch (Exception e) {
+            // Best-effort cleanup during finalization; nothing further can be done here.
         }
     }
 
@@ -109,7 +124,7 @@ public class StorageServiceImpl implements StorageService {
         ApiResponse response = ProjectUtil.createDefaultResponse(Constants.API_FILE_DOWNLOAD);
         try {
             String objectKey = containerName + "/" + fileName;
-            storageService.download(serverProperties.getCloudContainerName(), objectKey, Constants.LOCAL_BASE_PATH,
+            storageService.download(serverProperties.getCloudContainerName(), objectKey, serverProperties.getLocalBasePath(),
                     Option.apply(Boolean.FALSE));
             return response;
         } catch (Exception e) {

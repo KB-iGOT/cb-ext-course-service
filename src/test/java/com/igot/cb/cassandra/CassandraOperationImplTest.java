@@ -5,7 +5,6 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.util.*;
-import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -346,9 +345,9 @@ class CassandraOperationImplTest {
     @Test
     void insertBulkRecord_Exception() {
         List<Map<String, Object>> requestList = new ArrayList<>();
-        Map<String, Object> record = new HashMap<>();
-        record.put("id", "1");
-        requestList.add(record);
+        Map<String, Object> recordMap = new HashMap<>();
+        recordMap.put("id", "1");
+        requestList.add(recordMap);
 
         try (MockedStatic<CassandraUtil> cassandraUtilMockedStatic = Mockito.mockStatic(CassandraUtil.class)) {
             cassandraUtilMockedStatic.when(() -> CassandraUtil.getPreparedStatement(anyString(), anyString(), any()))
@@ -398,10 +397,10 @@ class CassandraOperationImplTest {
         List<Map<String, Object>> requestList = new ArrayList<>();
         // Create 15 records to test batch processing
         for (int i = 0; i < 15; i++) {
-            Map<String, Object> record = new HashMap<>();
-            record.put("id", String.valueOf(i));
-            record.put("name", "Test" + i);
-            requestList.add(record);
+            Map<String, Object> recordMap = new HashMap<>();
+            recordMap.put("id", String.valueOf(i));
+            recordMap.put("name", "Test" + i);
+            requestList.add(recordMap);
         }
 
         try (MockedStatic<CassandraUtil> cassandraUtilMockedStatic = Mockito.mockStatic(CassandraUtil.class)) {
@@ -539,5 +538,145 @@ class CassandraOperationImplTest {
             assertEquals(Constants.FAILED, response.get(Constants.RESPONSE));
             assertTrue(response.get(Constants.ERROR_MESSAGE).toString().contains("Cassandra down"));
         }
+    }
+
+    @Test
+    void forEachRecordByProperties_IteratesRowsAndInvokesConsumer() {
+        Map<String, Object> propertyMap = new HashMap<>();
+        propertyMap.put("id", "123");
+
+        Row mockRow1 = mock(Row.class);
+        Row mockRow2 = mock(Row.class);
+        when(mockRow1.getObject("id")).thenReturn("123");
+        when(mockRow2.getObject("id")).thenReturn("456");
+
+        try (MockedStatic<CassandraUtil> cassandraUtilMockedStatic = Mockito.mockStatic(CassandraUtil.class)) {
+            cassandraUtilMockedStatic.when(() -> CassandraUtil.fetchColumnsMapping(any(ResultSet.class)))
+                    .thenReturn(Map.of("id", "id"));
+            when(mockSession.execute(any(SimpleStatement.class))).thenReturn(mockResultSet);
+            when(mockResultSet.iterator()).thenReturn(List.of(mockRow1, mockRow2).iterator());
+
+            List<Map<String, Object>> consumed = new ArrayList<>();
+            cassandraOperation.forEachRecordByProperties(keyspaceName, tableName, propertyMap, null, 10, null,
+                    consumed::add);
+
+            assertEquals(2, consumed.size());
+            assertEquals("123", consumed.get(0).get("id"));
+            assertEquals("456", consumed.get(1).get("id"));
+        }
+    }
+
+    @Test
+    void forEachRecordByProperties_RespectsMaxRows() {
+        Row mockRow1 = mock(Row.class);
+        Row mockRow2 = mock(Row.class);
+        when(mockRow1.getObject("id")).thenReturn("123");
+
+        try (MockedStatic<CassandraUtil> cassandraUtilMockedStatic = Mockito.mockStatic(CassandraUtil.class)) {
+            cassandraUtilMockedStatic.when(() -> CassandraUtil.fetchColumnsMapping(any(ResultSet.class)))
+                    .thenReturn(Map.of("id", "id"));
+            when(mockSession.execute(any(SimpleStatement.class))).thenReturn(mockResultSet);
+            when(mockResultSet.iterator()).thenReturn(List.of(mockRow1, mockRow2).iterator());
+
+            List<Map<String, Object>> consumed = new ArrayList<>();
+            cassandraOperation.forEachRecordByProperties(keyspaceName, tableName, new HashMap<>(), null, 10, 1,
+                    consumed::add);
+
+            assertEquals(1, consumed.size());
+        }
+    }
+
+    @Test
+    void forEachRecordByProperties_Exception_IsCaughtAndLogged() {
+        when(mockSession.execute(any(SimpleStatement.class))).thenThrow(new RuntimeException("Cassandra down"));
+
+        assertDoesNotThrow(() -> cassandraOperation.forEachRecordByProperties(
+                keyspaceName, tableName, new HashMap<>(), null, 10, null, row -> { }));
+    }
+
+    @Test
+    void getRecordsByIdsWithGivenPartitionKey_EmptyClusteringValues_ReturnsEmptyList() {
+        BatchQueryParams params = BatchQueryParams.builder()
+                .keyspaceName(keyspaceName)
+                .tableName(tableName)
+                .partitionKeyColumn("org_id")
+                .partitionKeyValue("org1")
+                .clusteringColumn("content_id")
+                .clusteringValues(List.of())
+                .build();
+
+        List<Map<String, Object>> response = cassandraOperation.getRecordsByIdsWithGivenPartitionKey(params);
+
+        assertTrue(response.isEmpty());
+        verify(mockSession, never()).execute(any(SimpleStatement.class));
+    }
+
+    @Test
+    void getRecordsByIdsWithGivenPartitionKey_WithFieldsAndLimit_ReturnsRecords() {
+        BatchQueryParams params = BatchQueryParams.builder()
+                .keyspaceName(keyspaceName)
+                .tableName(tableName)
+                .partitionKeyColumn("org_id")
+                .partitionKeyValue("org1")
+                .clusteringColumn("content_id")
+                .clusteringValues(List.of("c1", "c2"))
+                .fields(List.of("content_id", "name"))
+                .limit(5)
+                .build();
+
+        try (MockedStatic<CassandraUtil> cassandraUtilMockedStatic = Mockito.mockStatic(CassandraUtil.class)) {
+            List<Map<String, Object>> expectedResponse = List.of(Map.of("content_id", "c1", "name", "Test"));
+            cassandraUtilMockedStatic.when(() -> CassandraUtil.createResponse(any(ResultSet.class)))
+                    .thenReturn(expectedResponse);
+            when(connectionManager.getSession(keyspaceName)).thenReturn(mockSession);
+            when(mockSession.execute(any(SimpleStatement.class))).thenReturn(mockResultSet);
+
+            List<Map<String, Object>> response = cassandraOperation.getRecordsByIdsWithGivenPartitionKey(params);
+
+            assertEquals(1, response.size());
+            assertEquals("c1", response.get(0).get("content_id"));
+        }
+    }
+
+    @Test
+    void getRecordsByIdsWithGivenPartitionKey_WithoutFieldsOrLimit_ReturnsRecords() {
+        BatchQueryParams params = BatchQueryParams.builder()
+                .keyspaceName(keyspaceName)
+                .tableName(tableName)
+                .partitionKeyColumn("org_id")
+                .partitionKeyValue("org1")
+                .clusteringColumn("content_id")
+                .clusteringValues(List.of("c1"))
+                .build();
+
+        try (MockedStatic<CassandraUtil> cassandraUtilMockedStatic = Mockito.mockStatic(CassandraUtil.class)) {
+            cassandraUtilMockedStatic.when(() -> CassandraUtil.createResponse(any(ResultSet.class)))
+                    .thenReturn(List.of());
+            when(connectionManager.getSession(keyspaceName)).thenReturn(mockSession);
+            when(mockSession.execute(any(SimpleStatement.class))).thenReturn(mockResultSet);
+
+            List<Map<String, Object>> response = cassandraOperation.getRecordsByIdsWithGivenPartitionKey(params);
+
+            assertTrue(response.isEmpty());
+        }
+    }
+
+    @Test
+    void getRecordsByIdsWithGivenPartitionKey_Exception_ReturnsEmptyList() {
+        BatchQueryParams params = BatchQueryParams.builder()
+                .keyspaceName(keyspaceName)
+                .tableName(tableName)
+                .partitionKeyColumn("org_id")
+                .partitionKeyValue("org1")
+                .clusteringColumn("content_id")
+                .clusteringValues(List.of("c1"))
+                .build();
+
+        when(connectionManager.getSession(keyspaceName)).thenReturn(mockSession);
+        when(mockSession.execute(any(SimpleStatement.class))).thenThrow(new RuntimeException("Cassandra down"));
+
+        List<Map<String, Object>> response = cassandraOperation.getRecordsByIdsWithGivenPartitionKey(params);
+
+        assertTrue(response.isEmpty());
     }
 }

@@ -24,7 +24,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.*;
 
-import org.roaringbitmap.RoaringBitmap;
+
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -305,6 +305,17 @@ class PromotionalContentServiceImplTest {
     }
 
     @Test
+    void testDelete_InvalidAuthToken_ReturnsEarlyWithoutDeleting() {
+        when(accessTokenValidator.fetchUserIdFromAccessToken(eq(AUTH_TOKEN), any(ApiResponse.class)))
+                .thenReturn("");
+
+        ApiResponse result = promotionalContentService.delete(CONTENT_ID, AUTH_TOKEN);
+
+        assertNotNull(result);
+        verifyNoInteractions(cassandraOperation);
+    }
+
+    @Test
     void testDelete_EmptyContentId() {
         when(accessTokenValidator.fetchUserIdFromAccessToken(eq(AUTH_TOKEN), any(ApiResponse.class)))
                 .thenReturn(USER_ID);
@@ -575,9 +586,9 @@ class PromotionalContentServiceImplTest {
         List<Map<String, Object>> criteriaList = new ArrayList<>();
         Map<String, Object> criteria = new HashMap<>();
         criteria.put(Constants.CRITERIA_KEY, "designation");
-        RoaringBitmap bitSet = new RoaringBitmap();
-        bitSet.add(1);
-        bitSet.add(2);
+        BitSet bitSet = new BitSet();
+        bitSet.set(1);
+        bitSet.set(2);
         criteria.put(Constants.CRITERIA_VALUE, bitSet);
         criteriaList.add(criteria);
         userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, criteriaList);
@@ -601,9 +612,9 @@ class PromotionalContentServiceImplTest {
         List<Map<String, Object>> criteriaList = new ArrayList<>();
         Map<String, Object> criteria = new HashMap<>();
         criteria.put(Constants.CRITERIA_KEY, "designation");
-        RoaringBitmap bitSet = new RoaringBitmap();
-        bitSet.add(1);
-        bitSet.add(2);
+        BitSet bitSet = new BitSet();
+        bitSet.set(1);
+        bitSet.set(2);
         criteria.put(Constants.CRITERIA_VALUE, bitSet);
         criteriaList.add(criteria);
         userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, criteriaList);
@@ -644,8 +655,8 @@ class PromotionalContentServiceImplTest {
         List<Map<String, Object>> criteriaList = new ArrayList<>();
         Map<String, Object> criteria = new HashMap<>();
         criteria.put(Constants.CRITERIA_KEY, "designation");
-        RoaringBitmap bitSet = new RoaringBitmap();
-        bitSet.add(1);
+        BitSet bitSet = new BitSet();
+        bitSet.set(1);
         criteria.put(Constants.CRITERIA_VALUE, bitSet);
         criteriaList.add(criteria);
         userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, criteriaList);
@@ -668,14 +679,14 @@ class PromotionalContentServiceImplTest {
         List<Map<String, Object>> criteriaList = new ArrayList<>();
         Map<String, Object> criteria1 = new HashMap<>();
         criteria1.put(Constants.CRITERIA_KEY, "designation");
-        RoaringBitmap bitSet1 = new RoaringBitmap();
-        bitSet1.add(1);
+        BitSet bitSet1 = new BitSet();
+        bitSet1.set(1);
         criteria1.put(Constants.CRITERIA_VALUE, bitSet1);
         criteriaList.add(criteria1);
         Map<String, Object> criteria2 = new HashMap<>();
         criteria2.put(Constants.CRITERIA_KEY, "cadre");
-        RoaringBitmap bitSet2 = new RoaringBitmap();
-        bitSet2.add(2);
+        BitSet bitSet2 = new BitSet();
+        bitSet2.set(2);
         criteria2.put(Constants.CRITERIA_VALUE, bitSet2);
         criteriaList.add(criteria2);
         userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, criteriaList);
@@ -698,8 +709,8 @@ class PromotionalContentServiceImplTest {
         List<Map<String, Object>> criteriaList1 = new ArrayList<>();
         Map<String, Object> criteria1 = new HashMap<>();
         criteria1.put(Constants.CRITERIA_KEY, "designation");
-        RoaringBitmap bitSet1 = new RoaringBitmap();
-        bitSet1.add(99);
+        BitSet bitSet1 = new BitSet();
+        bitSet1.set(99);
         criteria1.put(Constants.CRITERIA_VALUE, bitSet1);
         criteriaList1.add(criteria1);
         userGroup1.put(Constants.USER_GROUP_CRITERIA_LIST, criteriaList1);
@@ -709,14 +720,14 @@ class PromotionalContentServiceImplTest {
         List<Map<String, Object>> criteriaList2 = new ArrayList<>();
         Map<String, Object> criteria2 = new HashMap<>();
         criteria2.put(Constants.CRITERIA_KEY, "designation");
-        RoaringBitmap bitSet2 = new RoaringBitmap();
-        bitSet2.add(1);
+        BitSet bitSet2 = new BitSet();
+        bitSet2.set(1);
         criteria2.put(Constants.CRITERIA_VALUE, bitSet2);
         criteriaList2.add(criteria2);
         Map<String, Object> criteria3 = new HashMap<>();
         criteria3.put(Constants.CRITERIA_KEY, "cadre");
-        RoaringBitmap bitSet3 = new RoaringBitmap();
-        bitSet3.add(2);
+        BitSet bitSet3 = new BitSet();
+        bitSet3.set(2);
         criteria3.put(Constants.CRITERIA_VALUE, bitSet3);
         criteriaList2.add(criteria3);
         userGroup2.put(Constants.USER_GROUP_CRITERIA_LIST, criteriaList2);

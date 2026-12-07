@@ -6,7 +6,6 @@ import static org.mockito.Mockito.*;
 
 import java.util.*;
 import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.cache.UserGroupCacheMgrV4;
@@ -58,7 +57,7 @@ class UserGroupServiceImplTest {
     private UserGroupServiceImpl userGroupService;
 
     @Captor
-    private ArgumentCaptor<Supplier<Boolean>> preCommitCaptor;
+    private ArgumentCaptor<BooleanSupplier> preCommitCaptor;
 
     @BeforeEach
     void setUp() {
@@ -373,7 +372,7 @@ class UserGroupServiceImplTest {
 
         userGroupService.deleteUserGroup(TEST_USER_GROUP_ID, TEST_AUTH_TOKEN);
 
-        assertTrue(preCommitCaptor.getValue().get());
+        assertTrue(preCommitCaptor.getValue().getAsBoolean());
     }
 
     @Test

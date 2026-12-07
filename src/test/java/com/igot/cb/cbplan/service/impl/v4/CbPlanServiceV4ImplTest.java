@@ -3,7 +3,6 @@ package com.igot.cb.cbplan.service.impl.v4;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.igot.cb.cache.CbPlanCacheMgrV4;
 import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 import com.igot.cb.cache.CbPlanVersionMgr;
 import com.igot.cb.cassandra.CassandraOperation;
 import com.igot.cb.cbplan.dto.CbPlanReadResponseDto;
@@ -18,12 +17,15 @@ import com.igot.cb.util.UserProfileUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -329,7 +332,7 @@ class CbPlanServiceV4ImplTest {
         when(dataTransformService.prepareCbPlanForUpdate(anyMap(), eq(USER_ID))).thenReturn(updatedRequest);
         when(elasticSearchService.sanitizeForElastic(any())).thenReturn(new HashMap<>());
         when(cassandraOperation.updateRecord(anyString(), anyString(), anyMap(), anyMap(),
-                any(Supplier.class), any(Runnable.class)))
+                any(BooleanSupplier.class), any(Runnable.class)))
                 .thenReturn(Map.of(Constants.RESPONSE, Constants.SUCCESS));
         when(readService.extractIdentifiers(any())).thenReturn(List.of());
 
@@ -358,7 +361,7 @@ class CbPlanServiceV4ImplTest {
         cbPlanService.updateCbPlan(requestWithPlanId(), TOKEN);
 
         verify(cassandraOperation, never()).updateRecord(anyString(), anyString(), anyMap(), anyMap(),
-                any(Supplier.class), any(Runnable.class));
+                any(BooleanSupplier.class), any(Runnable.class));
     }
 
     @Test
@@ -374,7 +377,7 @@ class CbPlanServiceV4ImplTest {
         when(dataTransformService.prepareCbPlanForUpdate(anyMap(), eq(USER_ID))).thenReturn(new HashMap<>());
         when(elasticSearchService.sanitizeForElastic(any())).thenReturn(new HashMap<>());
         when(cassandraOperation.updateRecord(anyString(), anyString(), anyMap(), anyMap(),
-                any(Supplier.class), any(Runnable.class)))
+                any(BooleanSupplier.class), any(Runnable.class)))
                 .thenReturn(Map.of(Constants.RESPONSE, Constants.FAILED));
 
         ApiResponse response = cbPlanService.updateCbPlan(requestWithPlanId(), TOKEN);
@@ -404,10 +407,10 @@ class CbPlanServiceV4ImplTest {
         when(esUtilService.updateDocument(anyString(), anyString(), anyString(), anyMap(), anyString()))
                 .thenReturn("updated");
         when(cassandraOperation.updateRecord(anyString(), anyString(), anyMap(), anyMap(),
-                any(Supplier.class), any(Runnable.class)))
+                any(BooleanSupplier.class), any(Runnable.class)))
                 .thenAnswer(invocation -> {
-                    Supplier<Boolean> preCommit = invocation.getArgument(4);
-                    return preCommit.get()
+                    BooleanSupplier preCommit = invocation.getArgument(4);
+                    return preCommit.getAsBoolean()
                             ? Map.of(Constants.RESPONSE, Constants.SUCCESS)
                             : Map.of(Constants.RESPONSE, Constants.FAILED);
                 });
@@ -654,7 +657,7 @@ class CbPlanServiceV4ImplTest {
         verify(cbPlanCacheMgrV4).invalidateOrgLookup(ORG_ID, PLAN_YEAR);
         verify(cbPlanCacheMgrV4, never()).invalidateAllOrgLookup(anyString());
         verify(cbPlanCacheMgrV4, never()).invalidateMinistryLookup(anyString(), anyString());
-        verify(versionMgr).bump(eq(Set.of(ORG_ID)), eq(Collections.emptySet()), eq(false), eq(PLAN_YEAR));
+        verify(versionMgr).bump(Set.of(ORG_ID), Collections.emptySet(), false, PLAN_YEAR);
     }
 
     private static ApiResponse successApiResponse() {
@@ -1064,7 +1067,7 @@ class CbPlanServiceV4ImplTest {
                 .thenReturn(new HashMap<>());
         when(elasticSearchService.sanitizeForElastic(any())).thenReturn(new HashMap<>());
         when(cassandraOperation.updateRecord(anyString(), anyString(), anyMap(), anyMap(),
-                any(Supplier.class), any(Runnable.class)))
+                any(BooleanSupplier.class), any(Runnable.class)))
                 .thenReturn(Map.of(Constants.RESPONSE, Constants.SUCCESS));
 
         ApiResponse response = cbPlanService.updateCbPlan(apiRequest(requestMap), TOKEN);
@@ -1813,7 +1816,7 @@ class CbPlanServiceV4ImplTest {
         verify(cbPlanCacheMgrV4).invalidateOrgLookup(ORG_ID, PLAN_YEAR);
         verify(cbPlanCacheMgrV4, never()).invalidateAllOrgLookup(anyString());
         verify(cbPlanCacheMgrV4, never()).invalidateMinistryLookup(anyString(), anyString());
-        verify(versionMgr).bump(eq(Set.of(ORG_ID)), eq(Collections.emptySet()), eq(false), eq(PLAN_YEAR));
+        verify(versionMgr).bump(Set.of(ORG_ID), Collections.emptySet(), false, PLAN_YEAR);
     }
 
     @Test
@@ -1825,7 +1828,7 @@ class CbPlanServiceV4ImplTest {
 
         verify(cbPlanCacheMgrV4).invalidateAllOrgLookup(PLAN_YEAR);
         verify(cbPlanCacheMgrV4, never()).invalidateOrgLookup(anyString(), anyString());
-        verify(versionMgr).bump(eq(Collections.emptySet()), eq(Collections.emptySet()), eq(true), eq(PLAN_YEAR));
+        verify(versionMgr).bump(Collections.emptySet(), Collections.emptySet(), true, PLAN_YEAR);
     }
 
     @Test
@@ -1862,8 +1865,8 @@ class CbPlanServiceV4ImplTest {
 
         verify(cbPlanCacheMgrV4).invalidateMinistryLookup(oldMinistryId, PLAN_YEAR);
         verify(cbPlanCacheMgrV4).invalidateMinistryLookup(newMinistryId, PLAN_YEAR);
-        verify(versionMgr).bump(eq(Collections.emptySet()), eq(Set.of(oldMinistryId, newMinistryId)), eq(false),
-                eq(PLAN_YEAR));
+        verify(versionMgr).bump(Collections.emptySet(), Set.of(oldMinistryId, newMinistryId), false,
+                PLAN_YEAR);
     }
 
     @Test
@@ -2054,5 +2057,376 @@ class CbPlanServiceV4ImplTest {
         cbPlanService.publishCbPlan(requestWithPlanId(), TOKEN);
 
         verify(validationService).validateContextDataForLivePlanV4(anyMap(), eq(false), eq(ORG_ID), any(), any(), any());
+    }
+
+    @Test
+    void extractDraftFields_allKnownFieldsExtracted_unknownFieldIgnored() {
+        Map<String, Object> draft = new HashMap<>();
+        draft.put(Constants.IS_APAR, true);
+        draft.put(Constants.ORG_SCOPE, "ALL");
+        draft.put(Constants.NAME, "Plan Name");
+        draft.put(Constants.ROOT_ORG_IDS_IN_CONTEXT_DATA, Set.of("org1"));
+        draft.put(Constants.CONTENT_LIST, List.of("c1"));
+        draft.put(Constants.PLAN_TYPE, "MANDATORY");
+        draft.put(Constants.CONTEXT_DATA_REQUEST, Map.of("k", "v"));
+        draft.put(Constants.END_DATE_REQUEST, "2026-12-31");
+        draft.put("unknownField", "shouldNotCopy");
+        when(dataTransformService.parseEndDate(any())).thenReturn(Instant.parse("2026-12-31T00:00:00Z"));
+
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "extractDraftFields", draft);
+
+        assertEquals(8, result.size());
+        assertFalse(result.containsKey("unknownField"));
+        assertEquals(Instant.parse("2026-12-31T00:00:00Z"), result.get(Constants.END_DATE_REQUEST));
+    }
+
+    @Test
+    void extractDraftFields_emptyDraft_returnsEmptyMap() {
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "extractDraftFields", new HashMap<>());
+
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void prepareCbPlanForRePublish_withDraftDataAndComment_returnsExtractedFieldsWithComment() throws Exception {
+        Map<String, Object> draftData = new HashMap<>();
+        draftData.put(Constants.NAME, "Updated Name");
+        String draftJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(draftData);
+
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        existingCbPlan.put(Constants.DRAFT_DATA, draftJson);
+        Map<String, Object> incomingRequest = new HashMap<>();
+        incomingRequest.put(Constants.COMMENT, "re-publish comment");
+
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "prepareCbPlanForRePublish",
+                existingCbPlan, incomingRequest);
+
+        assertEquals("Updated Name", result.get(Constants.NAME));
+        assertEquals("re-publish comment", result.get(Constants.COMMENT));
+    }
+
+    @Test
+    void prepareCbPlanForRePublish_noDraftData_returnsEmptyMap() {
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "prepareCbPlanForRePublish",
+                new HashMap<>(), new HashMap<>());
+
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void handleDraftPlanPublish_validContextData_buildsLivePublishUpdate() {
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        existingCbPlan.put(Constants.ORG_SCOPE, "ALL");
+        when(dataTransformService.parseEndDate(any())).thenReturn(Instant.now());
+        when(validationService.validateContextDataForLivePlanV4(eq(existingCbPlan), eq(false), eq(ORG_ID), any(), any(), any()))
+                .thenReturn(true);
+
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "handleDraftPlanPublish",
+                existingCbPlan, false, ORG_ID, new HashMap<>(), new ApiResponse());
+
+        assertEquals(Constants.LIVE, result.get(Constants.STATUS));
+        assertEquals("ALL", result.get(Constants.ORG_SCOPE));
+    }
+
+    @Test
+    void handleDraftPlanPublish_invalidContextData_returnsEmptyMap() {
+        when(dataTransformService.parseEndDate(any())).thenReturn(Instant.now());
+        when(validationService.validateContextDataForLivePlanV4(any(), anyBoolean(), anyString(), any(), any(), any()))
+                .thenReturn(false);
+
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "handleDraftPlanPublish",
+                new HashMap<>(), false, ORG_ID, new HashMap<>(), new ApiResponse());
+
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void handleLivePlanPublish_validExistingNoDraftData_buildsUpdate() {
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        when(validationService.validateContextDataForLivePlanV4(eq(existingCbPlan), anyBoolean(), anyString(), any(), any(), any()))
+                .thenReturn(true);
+
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "handleLivePlanPublish",
+                existingCbPlan, new HashMap<>(), false, ORG_ID, new HashMap<>(), new ApiResponse());
+
+        assertFalse(result.isEmpty());
+        assertTrue(result.containsKey(Constants.DRAFT_DATA));
+    }
+
+    @Test
+    void handleLivePlanPublish_existingValidationFails_returnsEmptyMap() {
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        when(validationService.validateContextDataForLivePlanV4(eq(existingCbPlan), anyBoolean(), anyString(), any(), any(), any()))
+                .thenReturn(false);
+
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "handleLivePlanPublish",
+                existingCbPlan, new HashMap<>(), false, ORG_ID, new HashMap<>(), new ApiResponse());
+
+        assertTrue(result.isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "rollbackElasticSearchDocument, OK",
+            "rollbackElasticSearchDocument, NULL",
+            "rollbackRetireEsDocument, OK",
+            "rollbackRetireEsDocument, NULL"
+    }, nullValues = "NULL")
+    void rollbackEsDocument_variants_doNotThrow(String methodName, String esUpdateResult) {
+        when(serverProperties.getCpPlanIndex()).thenReturn("cbplan_index");
+        when(serverProperties.getElasticCbPlanJsonPath()).thenReturn("$.");
+        when(esUtilService.updateDocument(anyString(), anyString(), anyString(), anyMap(), anyString()))
+                .thenReturn(esUpdateResult);
+
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, methodName,
+                PLAN_ID, new HashMap<>()));
+    }
+
+    @Test
+    void upsertOrgScopeLookupTables_singleScope_delegatesToCustomOrgLookup() {
+        ApiResponse success = new ApiResponse();
+        success.put(Constants.RESPONSE, Constants.SUCCESS);
+        when(orgLookupService.upsertCustomOrgLookup(eq(PLAN_ID), eq(PLAN_YEAR), any(), any(), eq(true)))
+                .thenReturn(success);
+
+        ApiResponse response = new ApiResponse();
+        ReflectionTestUtils.invokeMethod(cbPlanService, "upsertOrgScopeLookupTables",
+                PLAN_ID, PLAN_YEAR, Constants.SINGLE, Set.of(ORG_ID), Instant.now(), false, response);
+
+        assertNotEquals(Constants.FAILED, response.getParams().getStatus());
+    }
+
+    @Test
+    void upsertOrgScopeLookupTables_allScope_delegatesToAllOrgLookup() {
+        ApiResponse success = new ApiResponse();
+        success.put(Constants.RESPONSE, Constants.SUCCESS);
+        when(orgLookupService.upsertAllOrgLookup(eq(PLAN_ID), eq(PLAN_YEAR), any(), eq(true)))
+                .thenReturn(success);
+
+        ApiResponse response = new ApiResponse();
+        ReflectionTestUtils.invokeMethod(cbPlanService, "upsertOrgScopeLookupTables",
+                PLAN_ID, PLAN_YEAR, Constants.ALL, Collections.emptySet(), Instant.now(), false, response);
+
+        assertNotEquals(Constants.FAILED, response.getParams().getStatus());
+    }
+
+    @Test
+    void upsertOrgScopeLookupTables_ministryOrStateIdScope_skipsOrgTables() {
+        ApiResponse response = new ApiResponse();
+        ReflectionTestUtils.invokeMethod(cbPlanService, "upsertOrgScopeLookupTables",
+                PLAN_ID, PLAN_YEAR, Constants.ALL, Collections.emptySet(), Instant.now(), true, response);
+
+        assertNotEquals(Constants.FAILED, response.getParams().getStatus());
+    }
+
+    @Test
+    void upsertOrgScopeLookupTables_lookupFails_setsErrorOnResponse() {
+        ApiResponse failure = new ApiResponse();
+        failure.put(Constants.RESPONSE, Constants.FAILED);
+        failure.getParams().setErr("lookup failed");
+        when(orgLookupService.upsertCustomOrgLookup(eq(PLAN_ID), eq(PLAN_YEAR), any(), any(), eq(true)))
+                .thenReturn(failure);
+
+        ApiResponse response = new ApiResponse();
+        ReflectionTestUtils.invokeMethod(cbPlanService, "upsertOrgScopeLookupTables",
+                PLAN_ID, PLAN_YEAR, Constants.CUSTOM, Set.of(ORG_ID), Instant.now(), false, response);
+
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+    }
+
+    @Test
+    void insertMinistryOrStateIdLookup_success_doesNotSetError() {
+        ApiResponse success = new ApiResponse();
+        success.put(Constants.RESPONSE, Constants.SUCCESS);
+        when(orgLookupService.upsertMinistryOrStateIdLookup(eq(PLAN_ID), eq(PLAN_YEAR), any(), any(), eq(true)))
+                .thenReturn(success);
+
+        ApiResponse response = new ApiResponse();
+        ReflectionTestUtils.invokeMethod(cbPlanService, "insertMinistryOrStateIdLookup",
+                PLAN_ID, PLAN_YEAR, Set.of("ministry1"), Instant.now(), response);
+
+        assertNotEquals(Constants.FAILED, response.getParams().getStatus());
+    }
+
+    @Test
+    void insertMinistryOrStateIdLookup_failure_setsErrorOnResponse() {
+        ApiResponse failure = new ApiResponse();
+        failure.put(Constants.RESPONSE, Constants.FAILED);
+        failure.getParams().setErr("ministry lookup failed");
+        when(orgLookupService.upsertMinistryOrStateIdLookup(eq(PLAN_ID), eq(PLAN_YEAR), any(), any(), eq(true)))
+                .thenReturn(failure);
+
+        ApiResponse response = new ApiResponse();
+        ReflectionTestUtils.invokeMethod(cbPlanService, "insertMinistryOrStateIdLookup",
+                PLAN_ID, PLAN_YEAR, Set.of("ministry1"), Instant.now(), response);
+
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+    }
+
+    @Test
+    void serializeContentListInRequest_nullRequest_doesNotThrow() {
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "serializeContentListInRequest",
+                new Object[]{null}));
+    }
+
+    @Test
+    void serializeContentListInRequest_nullContentListValue_doesNotThrow() {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.CONTENT_LIST, null);
+        ApiRequest request = apiRequest(requestMap);
+
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "serializeContentListInRequest", request));
+        assertNull(requestMap.get(Constants.CONTENT_LIST));
+    }
+
+    @Test
+    void serializeContentListInRequest_emptyContentList_doesNotThrow() {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.CONTENT_LIST, new java.util.ArrayList<>());
+        ApiRequest request = apiRequest(requestMap);
+
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "serializeContentListInRequest", request));
+        assertTrue(((List<?>) requestMap.get(Constants.CONTENT_LIST)).isEmpty());
+    }
+
+    @Test
+    void readCbPlanAdmin_missingCbPlanId_returnsBadRequest() {
+        ApiResponse response = cbPlanService.readCbPlanAdmin("", TOKEN);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+    }
+
+    @Test
+    void readCbPlanAdmin_planNotFound_returnsBadRequest() {
+        when(cassandraOperation.getRecordsByProperties(any(), any(), any(), any(), anyInt()))
+                .thenReturn(Collections.emptyList());
+
+        ApiResponse response = cbPlanService.readCbPlanAdmin(PLAN_ID, TOKEN);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+    }
+
+    @Test
+    void readCbPlanAdmin_jsonProcessingException_returnsInternalServerError() throws Exception {
+        Map<String, Object> planRow = new HashMap<>();
+        planRow.put(Constants.PLAN_ID, PLAN_ID);
+        when(cassandraOperation.getRecordsByProperties(any(), any(), any(), any(), anyInt()))
+                .thenReturn(List.of(planRow));
+        when(readService.buildEnrichedPlanData(any(), eq(PLAN_ID)))
+                .thenThrow(new JsonProcessingException("bad json") {
+                });
+
+        ApiResponse response = cbPlanService.readCbPlanAdmin(PLAN_ID, TOKEN);
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+    }
+
+    @Test
+    void toContentItem_nonJsonItem_wrapsAsPlainIdentifier() {
+        Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "toContentItem", "do_123");
+
+        assertEquals("do_123", result.get(Constants.IDENTIFIER));
+        assertEquals(false, result.get(Constants.MANDATORY));
+    }
+
+    @Test
+    void enrichCreatedByName_blankCreatedBy_doesNotCallUserProfileUtil() {
+        CbPlanReadResponseDto dto = new CbPlanReadResponseDto();
+
+        ReflectionTestUtils.invokeMethod(cbPlanService, "enrichCreatedByName", dto);
+
+        verify(userProfileUtil, never()).buildUserProfiles(any());
+    }
+
+    @Test
+    void enrichCreatedByName_validCreatedBy_setsCreatedByName() {
+        CbPlanReadResponseDto dto = new CbPlanReadResponseDto();
+        dto.setCreatedBy(USER_ID);
+        when(userProfileUtil.buildUserProfiles(List.of(USER_ID))).thenReturn(Map.of(USER_ID, "John Doe"));
+
+        ReflectionTestUtils.invokeMethod(cbPlanService, "enrichCreatedByName", dto);
+
+        assertEquals("John Doe", dto.getCreatedByName());
+    }
+
+    @Test
+    void normalizeContentListForEs_noContentList_doesNotThrow() {
+        Map<String, Object> doc = new HashMap<>();
+
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "normalizeContentListForEs", doc));
+        assertFalse(doc.containsKey(Constants.CONTENT_LIST));
+    }
+
+    @Test
+    void normalizeContentListForEs_emptyContentList_noOp() {
+        Map<String, Object> doc = new HashMap<>();
+        doc.put(Constants.CONTENT_LIST, new java.util.ArrayList<>());
+
+        ReflectionTestUtils.invokeMethod(cbPlanService, "normalizeContentListForEs", doc);
+
+        assertTrue(((List<?>) doc.get(Constants.CONTENT_LIST)).isEmpty());
+    }
+
+    @Test
+    void normalizeContentListForEs_alreadyObjectFormat_noOp() {
+        Map<String, Object> doc = new HashMap<>();
+        List<Object> list = new java.util.ArrayList<>(List.of(Map.of(Constants.IDENTIFIER, "c1")));
+        doc.put(Constants.CONTENT_LIST, list);
+
+        ReflectionTestUtils.invokeMethod(cbPlanService, "normalizeContentListForEs", doc);
+
+        assertEquals(list, doc.get(Constants.CONTENT_LIST));
+    }
+
+    @Test
+    void normalizeContentListForEs_jsonStringItems_parsedToMaps() {
+        Map<String, Object> doc = new HashMap<>();
+        doc.put(Constants.CONTENT_LIST, new java.util.ArrayList<>(List.of("{\"identifier\":\"c1\",\"mandatory\":true}")));
+
+        ReflectionTestUtils.invokeMethod(cbPlanService, "normalizeContentListForEs", doc);
+
+        List<Map<String, Object>> normalized = (List<Map<String, Object>>) doc.get(Constants.CONTENT_LIST);
+        assertEquals("c1", normalized.get(0).get(Constants.IDENTIFIER));
+    }
+
+    @Test
+    void normalizeContentListForEs_plainIdStringItems_wrappedAsIdentifier() {
+        Map<String, Object> doc = new HashMap<>();
+        doc.put(Constants.CONTENT_LIST, new java.util.ArrayList<>(List.of("do_123")));
+
+        ReflectionTestUtils.invokeMethod(cbPlanService, "normalizeContentListForEs", doc);
+
+        List<Map<String, Object>> normalized = (List<Map<String, Object>>) doc.get(Constants.CONTENT_LIST);
+        assertEquals("do_123", normalized.get(0).get(Constants.IDENTIFIER));
+        assertEquals(false, normalized.get(0).get(Constants.MANDATORY));
+    }
+
+    @Test
+    void onRetireSuccess_statusAlreadyFailed_doesNotOverwriteResult() {
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        existingCbPlan.put(Constants.PLAN_YEAR, PLAN_YEAR);
+        ApiResponse response = new ApiResponse();
+        response.getParams().setStatus(Constants.FAILED);
+
+        ReflectionTestUtils.invokeMethod(cbPlanService, "onRetireSuccess", PLAN_ID, existingCbPlan, response);
+
+        assertFalse(response.getResult().containsKey(Constants.STATUS));
+    }
+
+    @Test
+    void bumpVersionsForPlanRecord_emptyPlan_doesNotCallVersionMgr() {
+        ReflectionTestUtils.invokeMethod(cbPlanService, "bumpVersionsForPlanRecord", new HashMap<>());
+
+        verify(versionMgr, never()).bump(any(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    void bumpVersionsForPlanId_exceptionDuringFetch_doesNotThrow() {
+        when(cassandraOperation.getRecordsByProperties(any(), any(), any(), any(), anyInt()))
+                .thenThrow(new RuntimeException("boom"));
+
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "bumpVersionsForPlanId", PLAN_ID));
     }
 }

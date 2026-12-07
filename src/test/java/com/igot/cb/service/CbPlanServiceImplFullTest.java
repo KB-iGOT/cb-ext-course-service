@@ -8,9 +8,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.cassandra.CassandraOperation;
 import com.igot.cb.elasticsearch.dto.SearchCriteria;
@@ -24,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
-public class CbPlanServiceImplFullTest {
+class CbPlanServiceImplFullTest {
 
     @Mock private AccessTokenValidator accessTokenValidator;
     @Mock private CassandraOperation cassandraOperation;
@@ -54,17 +52,6 @@ public class CbPlanServiceImplFullTest {
         ReflectionTestUtils.setField(cbPlanService, "contentService", contentService);
         ReflectionTestUtils.setField(cbPlanService, "esUtilService", esUtilService);
         ReflectionTestUtils.setField(cbPlanService, "serverProperties", serverProperties);
-    }
-
-    private Map<String, Object> minimalPlan() {
-        Map<String, Object> plan = new HashMap<>();
-        plan.put("name", "Plan A");
-        plan.put("createdBy", "u1");
-        plan.put("contentList", List.of("content1"));
-        plan.put("status", "draft");
-        plan.put("draftData", "");
-        plan.put("createdAtReq", Instant.now());
-        return plan;
     }
 
     @Test
@@ -230,16 +217,16 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void searchCbPlan_whenEsThrows_raises() throws Exception {
+    void searchCbPlan_whenEsThrows_raises() {
         SearchCriteria crit = new SearchCriteria();
         when(accessTokenValidator.fetchUserIdFromAccessToken(anyString(), any())).thenReturn("u1");
         when(esUtilService.searchDocuments(anyString(), any(), anyString())).thenThrow(new RuntimeException("boom"));
-        assertThrows(RuntimeException.class, () -> cbPlanService.searchCbPlan(crit, "org", "token"));
+        assertThrows(RuntimeException.class, () -> cbPlanService.searchCbPlan(crit, "token"));
     }
 
     @Test
     void readCbPlan_emptyId_badRequest() {
-        ApiResponse r = cbPlanService.readCbPlan("", "org", "token");
+        ApiResponse r = cbPlanService.readCbPlan("", "org");
         assertEquals(HttpStatus.BAD_REQUEST, r.getResponseCode());
     }
 
@@ -247,7 +234,7 @@ public class CbPlanServiceImplFullTest {
     void readCbPlan_whenDbThrows_internalError() {
         when(cassandraOperation.getRecordsByProperties(anyString(), anyString(), anyMap(), any(), any()))
                 .thenThrow(new RuntimeException("db"));
-        ApiResponse r = cbPlanService.readCbPlan("id1", "org", "token");
+        ApiResponse r = cbPlanService.readCbPlan("id1", "org");
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, r.getResponseCode());
     }
 
@@ -276,7 +263,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void extractUniqueRootOrgIds_paths() throws Exception {
+    void extractUniqueRootOrgIds_paths() {
         // empty returns empty
         @SuppressWarnings("unchecked")
         Set<String> s1 = (Set<String>) ReflectionTestUtils.invokeMethod(cbPlanService, "extractUniqueRootOrgIds", new HashMap<>());
@@ -320,7 +307,7 @@ public class CbPlanServiceImplFullTest {
 
         Map<String, Object> result =
                 ReflectionTestUtils.invokeMethod(cbPlanService, "prepareCbPlanForRePublish",
-                        existingCbPlan, incomingRequest, "user123");
+                        existingCbPlan, incomingRequest);
 
         assertNotNull(result);
         assertEquals(true, result.get(Constants.IS_APAR));
@@ -333,7 +320,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testUpsertCustomOrgLookup_success() throws Exception {
+    void testUpsertCustomOrgLookup_success() {
         ApiResponse successResponse = new ApiResponse();
         successResponse.getParams().setStatus(Constants.SUCCESS);
 
@@ -354,7 +341,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testUpsertCustomOrgLookup_emptyOrgList() throws Exception {
+    void testUpsertCustomOrgLookup_emptyOrgList() {
         ApiResponse result = ReflectionTestUtils.invokeMethod(
                 cbPlanService, "upsertCustomOrgLookup",
                 "plan123", Set.of(), Instant.now(), true);
@@ -365,7 +352,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testUpsertCustomOrgLookup_failureFromCassandra() throws Exception {
+    void testUpsertCustomOrgLookup_failureFromCassandra() {
         ApiResponse failResponse = new ApiResponse();
         failResponse.getParams().setStatus(Constants.FAILED);
 
@@ -383,7 +370,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testUpsertCustomOrgLookup_exceptionThrown() throws Exception {
+    void testUpsertCustomOrgLookup_exceptionThrown() {
         when(cassandraOperation.insertBulkRecord(anyString(), anyString(), anyList()))
                 .thenThrow(new RuntimeException("DB error"));
 
@@ -399,7 +386,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testUpsertAllOrgLookup_success() throws Exception {
+    void testUpsertAllOrgLookup_success() {
         ApiResponse successResponse = new ApiResponse();
         successResponse.getParams().setStatus(Constants.SUCCESS);
 
@@ -415,7 +402,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testUpsertAllOrgLookup_exceptionThrown() throws Exception {
+    void testUpsertAllOrgLookup_exceptionThrown() {
         when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap()))
                 .thenThrow(new RuntimeException("DB error"));
 
@@ -430,7 +417,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testPrepareCbPlanForUpdate() throws Exception {
+    void testPrepareCbPlanForUpdate() {
         ObjectMapper mapper = new ObjectMapper();
         ReflectionTestUtils.setField(cbPlanService, "mapper", mapper);
 
@@ -445,11 +432,9 @@ public class CbPlanServiceImplFullTest {
         incomingRequest.put(Constants.END_DATE_REQUEST, "2025-12-12");
         incomingRequest.put(Constants.CONTEXT_DATA_REQUEST, Map.of("key", "value"));
 
-        Map<String, Object> existingCbPlan = new HashMap<>();
-
         Map<String, Object> result = ReflectionTestUtils.invokeMethod(
                 cbPlanService, "prepareCbPlanForUpdate",
-                incomingRequest, existingCbPlan, "user123");
+                incomingRequest, "user123");
 
         assertNotNull(result);
         assertEquals("user123", result.get(Constants.UPDATED_BY));
@@ -466,7 +451,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testPrepareCbPlanForInsert() throws Exception {
+    void testPrepareCbPlanForInsert() {
         ObjectMapper mapper = new ObjectMapper();
         ReflectionTestUtils.setField(cbPlanService, "mapper", mapper);
 
@@ -506,7 +491,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testSearchCbPlan_success() throws Exception {
+    void testSearchCbPlan_success() {
         ObjectMapper mapper = new ObjectMapper();
 
         ReflectionTestUtils.setField(cbPlanService, "mapper", mapper);
@@ -534,7 +519,7 @@ public class CbPlanServiceImplFullTest {
         when(contentService.enrichContentInfoForCBPlan(List.of("content1")))
                 .thenReturn(List.of(Map.of("id", "content1", "name", "Content One")));
 
-        ApiResponse response = cbPlanService.searchCbPlan(criteria, "org1", "token123");
+        ApiResponse response = cbPlanService.searchCbPlan(criteria, "token123");
 
         assertNotNull(response);
         assertEquals(Constants.SUCCESS, response.getParams().getStatus());
@@ -554,7 +539,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testCreateCbPlan_success() throws Exception {
+    void testCreateCbPlan_success() {
         ObjectMapper mapper = new ObjectMapper();
         CbPlanServiceImpl spyService = Mockito.spy(cbPlanService);
 
@@ -628,7 +613,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testCreateCbPlan_userIdEmpty() throws Exception {
+    void testCreateCbPlan_userIdEmpty() {
         ApiRequest apiRequest = new ApiRequest();
         apiRequest.setRequest(new HashMap<>());
         when(accessTokenValidator.fetchUserIdFromAccessToken(anyString(), any()))
@@ -639,7 +624,7 @@ public class CbPlanServiceImplFullTest {
     }
 
     @Test
-    void testCreateCbPlan_validationFails() throws JsonProcessingException {
+    void testCreateCbPlan_validationFails() {
         ApiRequest apiRequest = new ApiRequest();
         apiRequest.setRequest(new HashMap<>());
         when(accessTokenValidator.fetchUserIdFromAccessToken(anyString(), any()))
@@ -741,6 +726,35 @@ public class CbPlanServiceImplFullTest {
         ApiResponse response = spyService.updateCbPlan(apiRequest, "org1", "token123", List.of("ROLE_ADMIN"));
         assertEquals(Constants.UPDATED, response.getResult().get(Constants.STATUS));
         assertEquals(HttpStatus.OK, response.getResponseCode());
+    }
+
+    @Test
+    void testIsAuthorizedToUpdateCbPlan_notCreatorAndNoRoles_returnsFalse() {
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        existingCbPlan.put(Constants.CREATED_BY, "otherUser");
+
+        boolean result = ReflectionTestUtils.invokeMethod(cbPlanService, "isAuthorizedToUpdateCbPlan",
+                "user123", existingCbPlan, Collections.emptyList());
+
+        assertFalse(result);
+    }
+
+    @Test
+    void testRemoveStaleCustomOrgLookups_singleScope_removedEntriesPresent_callsUpsertCustomOrgLookup() {
+        ApiResponse upsertResponse = new ApiResponse();
+        upsertResponse.getParams().setStatus(Constants.SUCCESS);
+        upsertResponse.put(Constants.RESPONSE, Constants.SUCCESS);
+        when(cassandraOperation.insertBulkRecord(anyString(), anyString(), anyList())).thenReturn(upsertResponse);
+
+        Set<String> rootOrgIdsInCriteria = new HashSet<>();
+        Set<String> existingRootOrgIdsInCriteria = new HashSet<>(Set.of("org1"));
+        ApiResponse response = new ApiResponse();
+
+        boolean result = ReflectionTestUtils.invokeMethod(cbPlanService, "removeStaleCustomOrgLookups",
+                Constants.SINGLE, rootOrgIdsInCriteria, existingRootOrgIdsInCriteria, "plan1", response);
+
+        assertTrue(result);
+        verify(cassandraOperation).insertBulkRecord(anyString(), anyString(), anyList());
     }
 
 }

@@ -24,12 +24,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.keycloak.common.util.Time;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.igot.cb.model.ApiResponse;
 import com.igot.cb.model.KeyData;
@@ -66,6 +69,12 @@ class AccessTokenValidatorTest {
     void setup() {
         when(propertiesCacheMock.getProperty(Constants.SSO_URL)).thenReturn(ssoUrl);
         when(propertiesCacheMock.getProperty(Constants.SSO_REALM)).thenReturn(realm);
+        // AccessTokenValidator.cache is a static field initialized once via PropertiesCache.getInstance()
+        // at class-load time. If AccessTokenValidator gets loaded by an earlier test (in the same JVM fork)
+        // before this class's @BeforeAll mockStatic is active, that field keeps pointing at the real
+        // singleton and the stubs above have no effect. Force it to our mock explicitly so behavior is
+        // deterministic regardless of class-loading/test execution order.
+        ReflectionTestUtils.setField(AccessTokenValidator.class, "cache", propertiesCacheMock);
     }
 
     @AfterAll
@@ -103,21 +112,11 @@ class AccessTokenValidatorTest {
         }
     }
 
-    @Test
-    void testValidateToken_NullToken() {
-        Map<String, Object> result = validator.validateToken(null);
-        assertTrue(result.isEmpty());
-    }
-
-    @Test
-    void testValidateToken_EmptyToken() {
-        Map<String, Object> result = validator.validateToken("");
-        assertTrue(result.isEmpty());
-    }
-
-    @Test
-    void testValidateToken_InvalidFormat() {
-        Map<String, Object> result = validator.validateToken("invalid.token");
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"invalid.token"})
+    void testValidateToken_InvalidInputsReturnEmptyMap(String token) {
+        Map<String, Object> result = validator.validateToken(token);
         assertTrue(result.isEmpty());
     }
 
@@ -277,6 +276,12 @@ class AccessTokenValidatorTest {
         assertFalse(validator.checkIss("any-issuer"));
     }
 
+    @Test
+    void testCheckIss_MatchingIssuer_ReturnsTrue() {
+        String matchingIssuer = ssoUrl + "realms/" + realm;
+        assertTrue(validator.checkIss(matchingIssuer));
+    }
+
 
 
     @Test
@@ -327,6 +332,75 @@ class AccessTokenValidatorTest {
         assertEquals(Constants.FAILED, response.getParams().getStatus());
         assertEquals(Constants.ACCESS_TOKEN_VALIDATION_FAILED, response.getParams().getErrMsg());
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+    }
+
+    @Test
+    void testFetchUserIdAndOrg_Success() {
+        AccessTokenValidator spy = spy(validator);
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("iss", ssoUrl + "realms/" + realm);
+        payload.put("sub", "user:123");
+        payload.put("org", "orgA");
+
+        doReturn(payload).when(spy).validateToken(any());
+        doReturn(true).when(spy).checkIss(any());
+
+        Map<String, Object> result = spy.fetchUserIdAndOrg("valid-token");
+
+        assertEquals("123", result.get("userId"));
+        assertEquals("orgA", result.get("org"));
+    }
+
+    @Test
+    void testFetchUserIdAndOrg_EmptyPayload() {
+        AccessTokenValidator spy = spy(validator);
+        doReturn(Collections.emptyMap()).when(spy).validateToken(any());
+
+        Map<String, Object> result = spy.fetchUserIdAndOrg("invalid-token");
+
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void testFetchUserIdAndOrg_InvalidIssuer() {
+        AccessTokenValidator spy = spy(validator);
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("iss", "invalid-issuer");
+        payload.put("sub", "user:123");
+
+        doReturn(payload).when(spy).validateToken(any());
+        doReturn(false).when(spy).checkIss(any());
+
+        Map<String, Object> result = spy.fetchUserIdAndOrg("valid-token");
+
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void testFetchUserIdAndOrg_BlankUserId() {
+        AccessTokenValidator spy = spy(validator);
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("iss", ssoUrl + "realms/" + realm);
+        payload.put("sub", "");
+        payload.put("org", "orgB");
+
+        doReturn(payload).when(spy).validateToken(any());
+        doReturn(true).when(spy).checkIss(any());
+
+        Map<String, Object> result = spy.fetchUserIdAndOrg("valid-token");
+
+        assertEquals("", result.get("userId"));
+        assertEquals("orgB", result.get("org"));
+    }
+
+    @Test
+    void testFetchUserIdAndOrg_Exception() {
+        AccessTokenValidator spy = spy(validator);
+        doThrow(new RuntimeException("Test exception")).when(spy).validateToken(any());
+
+        Map<String, Object> result = spy.fetchUserIdAndOrg("invalid-token");
+
+        assertTrue(result.isEmpty());
     }
 
     @Test

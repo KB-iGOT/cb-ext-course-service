@@ -68,6 +68,15 @@ class Base64UtilTest {
     }
 
     @Test
+    void testNoPaddingFlagWithTwoByteRemainder() {
+        String original = "Tests"; // length 5, len % 3 == 2
+        byte[] encoded = Base64Util.encode(original.getBytes(), Base64Util.NO_PADDING);
+        byte[] decoded = Base64Util.decode(encoded, Base64Util.NO_PADDING);
+
+        assertEquals(original, new String(decoded));
+    }
+
+    @Test
     void testInvalidBase64() {
         assertThrows(IllegalArgumentException.class, () -> {
             Base64Util.decode("Invalid@Base64!", Base64Util.DEFAULT);

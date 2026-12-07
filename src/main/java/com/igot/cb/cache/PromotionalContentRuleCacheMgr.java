@@ -8,7 +8,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.roaringbitmap.RoaringBitmap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -19,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Cache manager for promotional content access rules.
  * Provides caching using Caffeine cache with configurable TTL.
- * Converts criteria values to RoaringBitmaps for efficient rule evaluation.
+ * Converts criteria values to BitSets for efficient rule evaluation.
  */
 @Component
 @Slf4j
@@ -132,7 +131,7 @@ public class PromotionalContentRuleCacheMgr {
     }
 
     /**
-     * Processes a rule and converts criteria values to RoaringBitmaps for efficient evaluation.
+     * Processes a rule and converts criteria values to BitSets for efficient evaluation.
      */
     private void processAndCacheRule(CachedAccessSettingRule rule) {
         try {
@@ -150,22 +149,9 @@ public class PromotionalContentRuleCacheMgr {
     /**
      * Processes context data by extracting access control and user groups.
      */
-    @SuppressWarnings("unchecked")
     private void processContextData(String cacheKey, Map<String, Object> contextData) {
-        Map<String, Object> accessControl = (Map<String, Object>) contextData.get(Constants.ACCESS_CONTROL_ID);
-        if (accessControl == null) {
-            log.warn("No accessControl found for rule: {}", cacheKey);
-            return;
-        }
-        List<Map<String, Object>> userGroups =
-                (List<Map<String, Object>>) accessControl.get(Constants.USER_GROUPS);
-        if (userGroups == null || userGroups.isEmpty()) {
-            log.warn("No userGroups found for rule: {}", cacheKey);
-            return;
-        }
-        for (Map<String, Object> userGroup : userGroups) {
-            processUserGroup(userGroup, cacheKey);
-        }
+        AccessSettingRuleCacheMgr.processContextDataShared(cacheKey, contextData,
+                userGroup -> processUserGroup(userGroup, cacheKey), log);
     }
 
     /**
@@ -187,8 +173,8 @@ public class PromotionalContentRuleCacheMgr {
     }
 
     /**
-     * Processes a single criterion by converting its values from list to RoaringBitmap.
-     * RoaringBitmaps enable O(1) membership checking during rule evaluation.
+     * Processes a single criterion by converting its values from list to BitSet.
+     * BitSets enable O(1) membership checking during rule evaluation.
      */
     private void processCriteria(Map<String, Object> criteria, String userGroupId, String userGroupName, String cacheKey) {
         String criteriaKey = (String) criteria.get(Constants.CRITERIA_KEY);
@@ -204,43 +190,22 @@ public class PromotionalContentRuleCacheMgr {
                 .map(val -> parseIntegerValue(val, criteriaKey, cacheKey))
                 .filter(Objects::nonNull)
                 .toList();
-        criteria.put(Constants.CRITERIA_VALUE, createBitmapForAttribute(intValues));
+        BitSet bitSet = createBitSetForAttribute(intValues);
+        criteria.put(Constants.CRITERIA_VALUE, bitSet);
     }
 
     /**
-     * Parses a string to Integer, returns null if parsing fails or value is negative.
+     * Parses a string to Integer, returns null if parsing fails or value is out of bounds.
      */
     private Integer parseIntegerValue(String val, String criteriaKey, String cacheKey) {
-        try {
-            int parsedVal = Integer.parseInt(val);
-            if (parsedVal < 0) {
-                log.error("Negative criteria value '{}' for key {} in rule {} - skipping", val, criteriaKey, cacheKey);
-                return null;
-            }
-            return parsedVal;
-        } catch (NumberFormatException e) {
-            log.error("Non-integer criteria value '{}' for key {} in rule {} - skipping", val, criteriaKey, cacheKey);
-            return null;
-        }
+        return AccessSettingRuleCacheMgr.parseCriteriaValueShared(val, criteriaKey, cacheKey, log);
     }
 
     /**
-     * Creates a RoaringBitmap from integer values for efficient O(1) membership checks.
-     * Memory grows with the number of values, not with the largest value.
-     * Example: [1, 3, 5] creates a bitmap containing 1, 3, 5.
+     * Creates a BitSet from integer values for efficient O(1) membership checks.
+     * Example: [1, 3, 5] creates BitSet with bits 1, 3, 5 set to true.
      */
-    RoaringBitmap createBitmapForAttribute(Collection<Integer> attributeValues) {
-        RoaringBitmap bitmap = new RoaringBitmap();
-        if (CollectionUtils.isEmpty(attributeValues)) {
-            return bitmap;
-        }
-        for (Integer part : attributeValues) {
-            if (part == null || part < 0) {
-                log.error("Skipping invalid criteria value: {}", part);
-                continue;
-            }
-            bitmap.add(part);
-        }
-        return bitmap;
+    BitSet createBitSetForAttribute(Collection<Integer> attributeValues) {
+        return AccessSettingRuleCacheMgr.createBitSetForAttributeShared(attributeValues, log);
     }
 }

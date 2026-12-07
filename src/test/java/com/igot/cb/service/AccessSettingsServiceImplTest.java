@@ -44,7 +44,7 @@ class AccessSettingsServiceImplTest {
 
   @Test
   void testUpsert_NullUserGroupDetails() {
-    ApiResponse response = service.upsert(null, "token");
+    ApiResponse response = service.upsert(null);
     assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
     assertEquals(Constants.FAILED, response.getParams().getStatus());
     assertTrue(response.getParams().getErrMsg().contains("cannot be null or empty"));
@@ -52,7 +52,7 @@ class AccessSettingsServiceImplTest {
 
   @Test
   void testUpsert_EmptyUserGroupDetails() {
-    ApiResponse response = service.upsert(new HashMap<>(), "token");
+    ApiResponse response = service.upsert(new HashMap<>());
     assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
     assertEquals(Constants.FAILED, response.getParams().getStatus());
     assertTrue(response.getParams().getErrMsg().contains("cannot be null or empty"));
@@ -64,7 +64,7 @@ class AccessSettingsServiceImplTest {
     Map<String, Object> details = new HashMap<>();
     details.put(Constants.CONTENT_ID, "cid"); // or any dummy key
     when(payloadValidation.validateAccessControlPayload(details)).thenReturn("validation error");
-    ApiResponse response = service.upsert(details, "token");
+    ApiResponse response = service.upsert(details);
     assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
     assertEquals(Constants.FAILED, response.getParams().getStatus());
     assertTrue(response.getParams().getErrMsg().contains("validation error"));
@@ -128,7 +128,7 @@ class AccessSettingsServiceImplTest {
     when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(null);
     when(accessSettingMigrationService.processAccessSettingRule(anyMap())).thenReturn(true);
 
-    ApiResponse response = service.upsert(details, "token");
+    ApiResponse response = service.upsert(details);
     assertEquals(HttpStatus.OK, response.getResponseCode());
     assertEquals(Constants.CREATED_RULES, response.getResult().get(Constants.MSG));
     // assertEquals(doId, response.getResult().get("contentId")); // contentId is not present in response
@@ -144,7 +144,7 @@ class AccessSettingsServiceImplTest {
     doReturn(true).when(accessSettingMigrationService).processAccessSettingRule(anyMap());
     doThrow(new RuntimeException("db error")).when(cassandraOperation).insertRecord(anyString(), anyString(), anyMap());
 
-    ApiResponse response = service.upsert(details, "token");
+    ApiResponse response = service.upsert(details);
     assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
     assertEquals(Constants.FAILED, response.getParams().getStatus());
     assertTrue(response.getParams().getErrMsg().contains("Failed to create access settings"));
@@ -321,6 +321,24 @@ class AccessSettingsServiceImplTest {
   }
 
   @Test
+  void testRead_Failure_NotArchivedButContextDataBlank_ReturnsNotFound() {
+    String contentId = "cid-blank";
+    Map<String, Object> dbRecord = new HashMap<>();
+    dbRecord.put(Constants.CONTEXT_ID, contentId);
+    dbRecord.put(Constants.IS_ARCHIVED_KEY, false);
+    dbRecord.put(Constants.CONTEXT_DATA_KEY, "");
+    when(cassandraOperation.getRecordsByProperties(
+            anyString(), anyString(), anyMap(), anyList(), isNull()
+    )).thenReturn(Collections.singletonList(dbRecord));
+
+    ApiResponse response = service.read(contentId);
+
+    assertEquals(HttpStatus.NOT_FOUND, response.getResponseCode());
+    assertEquals(Constants.FAILED, response.getParams().getStatus());
+    assertTrue(response.getParams().getErrMsg().contains("No access settings found"));
+  }
+
+  @Test
   void testRead_Failure_CassandraThrowsException() {
     String contentId = "cid-exc";
     when(cassandraOperation.getRecordsByProperties(
@@ -368,5 +386,150 @@ class AccessSettingsServiceImplTest {
 
     assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
     assertTrue(response.getParams().getErrMsg().contains("Failed to delete access settings"));
+  }
+
+  // ---- adminUpsert coverage tests ----
+
+  @Test
+  void testAdminUpsert_NullUserGroupDetails() {
+    ApiResponse response = service.adminUpsert(null);
+    assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+    assertEquals(Constants.FAILED, response.getParams().getStatus());
+    assertTrue(response.getParams().getErrMsg().contains("cannot be null or empty"));
+  }
+
+  @Test
+  void testAdminUpsert_EmptyUserGroupDetails() {
+    ApiResponse response = service.adminUpsert(new HashMap<>());
+    assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+    assertEquals(Constants.FAILED, response.getParams().getStatus());
+    assertTrue(response.getParams().getErrMsg().contains("cannot be null or empty"));
+  }
+
+  @Test
+  void testAdminUpsert_ValidationErrorFromUserGroupCriteria() {
+    Map<String, Object> details = new HashMap<>();
+    details.put(Constants.CONTENT_ID, "cid");
+
+    Map<String, Object> criteria = new HashMap<>();
+    criteria.put(Constants.CRITERIA_KEY, null);
+    criteria.put(Constants.CRITERIA_VALUE, "value");
+    Map<String, Object> userGroup = new HashMap<>();
+    userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, List.of(criteria));
+    Map<String, Object> accessControl = new HashMap<>();
+    accessControl.put(Constants.USER_GROUPS, List.of(userGroup));
+    details.put(Constants.ACCESS_CONTROL, accessControl);
+
+    ApiResponse response = service.adminUpsert(details);
+
+    assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+    assertEquals(Constants.FAILED, response.getParams().getStatus());
+    assertEquals("Criteria key and value must not be empty", response.getParams().getErrMsg());
+    verifyNoInteractions(accessSettingMigrationService);
+  }
+
+  @Test
+  void testAdminUpsert_ValidationThrowsUnexpectedException_ReturnsInternalServerError() {
+    Map<String, Object> accessControl = new HashMap<>();
+    accessControl.put(Constants.USER_GROUPS, List.of("not-a-map"));
+    Map<String, Object> details = new HashMap<>();
+    details.put(Constants.ACCESS_CONTROL, accessControl);
+
+    ApiResponse response = service.adminUpsert(details);
+
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+    assertEquals(Constants.FAILED, response.getParams().getStatus());
+    assertTrue(response.getParams().getErrMsg().contains("Failed to create access settings"));
+    verifyNoInteractions(accessSettingMigrationService);
+  }
+
+  @Test
+  void testAdminUpsert_Success() throws Exception {
+    Map<String, Object> details = new HashMap<>();
+    details.put(Constants.CONTENT_ID, "cid");
+
+    Map<String, Object> criteria = new HashMap<>();
+    criteria.put(Constants.CRITERIA_KEY, "designation");
+    criteria.put(Constants.CRITERIA_VALUE, "Post Master");
+    Map<String, Object> userGroup = new HashMap<>();
+    userGroup.put(Constants.USER_GROUP_ID, "existing-id");
+    userGroup.put(Constants.USER_GROUP_CRITERIA_LIST, List.of(criteria));
+    List<Map<String, Object>> userGroups = new ArrayList<>();
+    userGroups.add(userGroup);
+    Map<String, Object> accessControl = new HashMap<>();
+    accessControl.put(Constants.USER_GROUPS, userGroups);
+    details.put(Constants.ACCESS_CONTROL, accessControl);
+
+    when(accessSettingMigrationService.processAccessSettingRule(anyMap())).thenReturn(true);
+    when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(null);
+
+    ApiResponse response = service.adminUpsert(details);
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    assertEquals(Constants.CREATED_RULES, response.getResult().get(Constants.MSG));
+    assertEquals(accessControl, response.getResult().get(Constants.ACCESS_CONTROL));
+  }
+
+  @Test
+  void testAdminUpsert_ProcessRuleFails_returnsInternalServerError() throws Exception {
+    Map<String, Object> details = new HashMap<>();
+    details.put(Constants.CONTENT_ID, "cid");
+    details.put(Constants.ACCESS_CONTROL, new HashMap<>());
+
+    when(accessSettingMigrationService.processAccessSettingRule(anyMap())).thenReturn(false);
+
+    ApiResponse response = service.adminUpsert(details);
+
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+    assertEquals(Constants.FAILED, response.getParams().getStatus());
+    assertTrue(response.getParams().getErrMsg().contains("Failed to process access setting rule to id-map"));
+  }
+
+  @Test
+  void testAdminUpsert_Exception_returnsInternalServerError() throws Exception {
+    Map<String, Object> details = new HashMap<>();
+    details.put(Constants.CONTENT_ID, "cid");
+    details.put(Constants.ACCESS_CONTROL, new HashMap<>());
+
+    when(accessSettingMigrationService.processAccessSettingRule(anyMap())).thenReturn(true);
+    doThrow(new RuntimeException("db error")).when(cassandraOperation).insertRecord(anyString(), anyString(), anyMap());
+
+    ApiResponse response = service.adminUpsert(details);
+
+    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getResponseCode());
+    assertEquals(Constants.FAILED, response.getParams().getStatus());
+    assertTrue(response.getParams().getErrMsg().contains("Failed to create access settings"));
+  }
+
+  @Test
+  void testAdminUpsert_AccessControlNotAMap_skipsValidationAndSucceeds() throws Exception {
+    Map<String, Object> details = new HashMap<>();
+    details.put(Constants.CONTENT_ID, "cid");
+    details.put(Constants.ACCESS_CONTROL, "not-a-map");
+
+    when(accessSettingMigrationService.processAccessSettingRule(anyMap())).thenReturn(true);
+    when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(null);
+
+    ApiResponse response = service.adminUpsert(details);
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    assertEquals(Constants.CREATED_RULES, response.getResult().get(Constants.MSG));
+  }
+
+  @Test
+  void testAdminUpsert_UserGroupsNotAList_skipsValidationAndSucceeds() throws Exception {
+    Map<String, Object> details = new HashMap<>();
+    details.put(Constants.CONTENT_ID, "cid");
+    Map<String, Object> accessControl = new HashMap<>();
+    accessControl.put(Constants.USER_GROUPS, "not-a-list");
+    details.put(Constants.ACCESS_CONTROL, accessControl);
+
+    when(accessSettingMigrationService.processAccessSettingRule(anyMap())).thenReturn(true);
+    when(cassandraOperation.insertRecord(anyString(), anyString(), anyMap())).thenReturn(null);
+
+    ApiResponse response = service.adminUpsert(details);
+
+    assertEquals(HttpStatus.OK, response.getResponseCode());
+    assertEquals(Constants.CREATED_RULES, response.getResult().get(Constants.MSG));
   }
 }

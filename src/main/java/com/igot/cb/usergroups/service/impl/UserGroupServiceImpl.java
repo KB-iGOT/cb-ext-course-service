@@ -22,7 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
-import java.util.function.Supplier;
+import java.util.function.BooleanSupplier;
 
 /**
  * Main User Group service implementation.
@@ -565,7 +565,7 @@ public class UserGroupServiceImpl implements UserGroupService {
      * @param esRollback best-effort compensation invoked on Cassandra commit failure
      */
     private boolean transactionalUpdateFailed(String userGroupId, String userOrgId,
-            Map<String, Object> updateProps, Supplier<Boolean> esUpdate, Runnable esRollback,
+            Map<String, Object> updateProps, BooleanSupplier esUpdate, Runnable esRollback,
             ApiResponse response) {
         Map<String, Object> result = cassandraOperation.updateRecord(
                 Constants.KEYSPACE_SUNBIRD,

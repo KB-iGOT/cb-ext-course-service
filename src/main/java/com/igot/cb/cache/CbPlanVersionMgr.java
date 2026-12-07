@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -87,7 +88,7 @@ public class CbPlanVersionMgr {
      */
     public Optional<Map<String, Object>> readValidatedDict(String cacheKey, CbPlanCacheVersions expected) {
         Map<String, Object> cached = readAndParse(cacheKey);
-        if (Objects.isNull(cached)) {
+        if (cached.isEmpty()) {
             return Optional.empty();
         }
         return validate(cacheKey, cached, expected);
@@ -107,7 +108,7 @@ public class CbPlanVersionMgr {
      */
     public Optional<Map<String, Object>> readValidatedDict(String cacheKey, String orgId, String planYear) {
         Map<String, Object> cached = readAndParse(cacheKey);
-        if (Objects.isNull(cached)) {
+        if (cached.isEmpty()) {
             return Optional.empty();
         }
         CbPlanCacheVersions stamped = CbPlanCacheVersions.fromCacheMeta(cached);
@@ -179,13 +180,14 @@ public class CbPlanVersionMgr {
     private Map<String, Object> readAndParse(String cacheKey) {
         String cachedJson = redisCacheMgr.getFromCache(cacheKey);
         if (StringUtils.isBlank(cachedJson)) {
-            return null;
+            return Collections.emptyMap();
         }
         try {
-            return mapper.readValue(cachedJson, MAP_TYPE_REF);
+            Map<String, Object> parsed = mapper.readValue(cachedJson, MAP_TYPE_REF);
+            return parsed != null ? parsed : Collections.emptyMap();
         } catch (JsonProcessingException e) {
             log.warn("CbPlanVersionMgr.readAndParse: Failed to deserialize - key={}", cacheKey, e);
-            return null;
+            return Collections.emptyMap();
         }
     }
 

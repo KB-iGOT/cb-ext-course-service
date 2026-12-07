@@ -46,7 +46,7 @@ class AccessSettingsControllerTest {
         Map<String, Object> input = Map.of("groupId", "g1");
         ApiResponse mockResponse = createApiResponse("api.upsert", HttpStatus.OK, Map.of("status", "created"));
 
-        when(accessSettingsService.upsert(input, "mock-token")).thenReturn(mockResponse);
+        when(accessSettingsService.upsert(input)).thenReturn(mockResponse);
 
         ResponseEntity<ApiResponse> response = accessSettingsController.upsert(input, "mock-token");
 
@@ -81,6 +81,20 @@ class AccessSettingsControllerTest {
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
         assertEquals("api.delete", response.getBody().getId());
         assertEquals(true, response.getBody().getResult().get("deleted"));
+    }
+
+    @Test
+    void testUpsertAdmin() {
+        Map<String, Object> input = Map.of("groupId", "g1");
+        ApiResponse mockResponse = createApiResponse("api.upsertAdmin", HttpStatus.OK, Map.of("status", "merged"));
+
+        when(accessSettingsService.adminUpsert(input)).thenReturn(mockResponse);
+
+        ResponseEntity<ApiResponse> response = accessSettingsController.upsertAdmin(input, "mock-token");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("api.upsertAdmin", response.getBody().getId());
+        assertEquals("merged", response.getBody().getResult().get("status"));
     }
 
     @Test

@@ -280,6 +280,30 @@ class CbPlanCacheMgrTest {
     }
 
     @Test
+    void testGetCbPlansByPlanIdsInBatch_FullCacheHit() {
+        // Arrange
+        List<String> planIds = Arrays.asList("plan1", "plan2");
+        Map<String, Object> plan1 = new HashMap<>();
+        plan1.put(Constants.PLAN_ID, "plan1");
+        Map<String, Object> plan2 = new HashMap<>();
+        plan2.put(Constants.PLAN_ID, "plan2");
+
+        Cache<String, Map<String, Object>> cache = (Cache<String, Map<String, Object>>) ReflectionTestUtils
+                .getField(cbPlanCacheMgr, "planIdCache");
+        cache.put("plan1", plan1);
+        cache.put("plan2", plan2);
+
+        // Act
+        List<Map<String, Object>> result = cbPlanCacheMgr.getCbPlansByPlanIdsInBatch(planIds);
+
+        // Assert
+        assertNotNull(result);
+        assertEquals(2, result.size());
+        verify(cassandraOperation, never()).getRecordsByProperties(
+                anyString(), anyString(), anyMap(), anyList(), any());
+    }
+
+    @Test
     void testGetCbPlansByPlanIdsInBatch_SingleBatch() {
         // Arrange
         List<String> planIds = Arrays.asList("plan1", "plan2", "plan3");

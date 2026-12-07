@@ -29,13 +29,13 @@ class SecretKeySpecTest {
     void testGetEncoded() {
         byte[] encoded = secretKeySpec.getEncoded();
         assertNotNull(encoded);
-        assertArrayEquals(Constants.CIPHER_KEY, encoded);
+        assertArrayEquals(Constants.getCipherKey(), encoded);
     }
 
     @Test
     void testHashCode() {
         int hashCode = secretKeySpec.hashCode();
-        assertTrue(hashCode != 0);
+        assertNotEquals(0, hashCode);
     }
 
     @Test
@@ -43,10 +43,10 @@ class SecretKeySpecTest {
         SecretKeySpec other = new SecretKeySpec();
         other.postConstruct();
         
-        assertTrue(secretKeySpec.equals(secretKeySpec));
-        assertTrue(secretKeySpec.equals(other));
-        assertFalse(secretKeySpec.equals(null));
-        assertFalse(secretKeySpec.equals("not a secret key"));
+        assertEquals(secretKeySpec, secretKeySpec);
+        assertEquals(secretKeySpec, other);
+        assertNotEquals(null, secretKeySpec);
+        assertNotEquals("not a secret key", secretKeySpec);
     }
 
     @Test
@@ -64,11 +64,11 @@ class SecretKeySpecTest {
 
             @Override
             public byte[] getEncoded() {
-                return Constants.CIPHER_KEY;
+                return Constants.getCipherKey();
             }
         };
-        
-        assertFalse(secretKeySpec.equals(mockKey));
+
+        assertNotEquals(secretKeySpec, mockKey);
     }
 
     @Test
@@ -98,11 +98,11 @@ class SecretKeySpecTest {
 
             @Override
             public byte[] getEncoded() {
-                return Constants.CIPHER_KEY;
+                return Constants.getCipherKey();
             }
         };
-        
-        assertTrue(tripleDESKey.equals(desedeKey));
+
+        assertEquals(tripleDESKey, desedeKey);
     }
 
     @Test
@@ -119,7 +119,7 @@ class SecretKeySpecTest {
         }
         
         int hashCode = tripleDESKey.hashCode();
-        assertTrue(hashCode != 0);
+        assertNotEquals(0, hashCode);
     }
 
     @Test
@@ -141,6 +141,6 @@ class SecretKeySpecTest {
             }
         };
         
-        assertFalse(secretKeySpec.equals(differentKey));
+        assertNotEquals(secretKeySpec, differentKey);
     }
 }

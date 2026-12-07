@@ -5,7 +5,6 @@ import static org.mockito.Mockito.*;
 
 import java.util.*;
 
-import org.roaringbitmap.RoaringBitmap;
 import java.lang.reflect.Field;
 import java.util.function.Consumer;
 
@@ -16,8 +15,13 @@ import com.igot.cb.util.Constants;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.stream.Stream;
 
 @ExtendWith(MockitoExtension.class)
 class AccessSettingRuleCacheMgrTest {
@@ -180,130 +184,160 @@ class AccessSettingRuleCacheMgrTest {
     }
 
     @Test
-    void testProcessContextData_noAccessControl() {
+    void testLoadAccessSettingRules_recordWithNullContextData_logsWarningAndSkips() {
         when(redisCacheMgr.getAllCachedAccessRules(redisKey)).thenReturn(Map.of());
-        
+
         Map<String, Object> recordMap = Map.of(
                 "contextId", "do_123",
                 "contextIdType", "Course",
-                "contextData", "{}"
+                "contextData", "null"
         );
         mockForEachAccessRules(List.of(recordMap));
 
         var result = cacheMgr.getAccessSettingRules();
-        
-        assertEquals(1, result.size());
+
+        assertTrue(result.isEmpty());
     }
 
     @Test
-    void testProcessContextData_noUserGroups() {
+    void testLoadAccessSettingRules_recordProcessingThrowsException_logsErrorAndContinues() {
         when(redisCacheMgr.getAllCachedAccessRules(redisKey)).thenReturn(Map.of());
-        
+
+        Map<String, Object> badRecord = Map.of(
+                "contextId", "do_bad",
+                "contextIdType", "Course",
+                "contextData", "{invalid json"
+        );
+        Map<String, Object> goodRecord = Map.of(
+                "contextId", "do_good",
+                "contextIdType", "Course",
+                "contextData", "{\"accessControlId\": {\"userGroups\": []}}"
+        );
+        mockForEachAccessRules(List.of(badRecord, goodRecord));
+
+        var result = cacheMgr.getAccessSettingRules();
+
+        assertEquals(1, result.size());
+        assertEquals("do_good", result.iterator().next().getContextId());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("malformedContextDataCases")
+    void testGetAccessSettingRules_malformedContextData_isSkippedGracefully(String caseName, String contextDataJson) {
+        when(redisCacheMgr.getAllCachedAccessRules(redisKey)).thenReturn(Map.of());
+
         Map<String, Object> recordMap = Map.of(
                 "contextId", "do_123",
                 "contextIdType", "Course",
-                "contextData", "{\"accessControlId\": {}}"
+                "contextData", contextDataJson
         );
         mockForEachAccessRules(List.of(recordMap));
 
         var result = cacheMgr.getAccessSettingRules();
-        
+
         assertEquals(1, result.size());
     }
 
-    @Test
-    void testProcessContextData_noCriteriaList() {
-        when(redisCacheMgr.getAllCachedAccessRules(redisKey)).thenReturn(Map.of());
-        
-        Map<String, Object> recordMap = Map.of(
-                "contextId", "do_123",
-                "contextIdType", "Course",
-                "contextData", """
-                    {
-                      "accessControlId": {
-                        "userGroups": [
-                          {
-                            "userGroupId": "group-123",
-                            "userGroupName": "Test Group"
-                          }
-                        ]
-                      }
-                    }
-                    """
-        );
-        mockForEachAccessRules(List.of(recordMap));
-
-        var result = cacheMgr.getAccessSettingRules();
-        
-        assertEquals(1, result.size());
-    }
-
-    @Test
-    void testProcessContextData_invalidCriteriaValues() {
-        when(redisCacheMgr.getAllCachedAccessRules(redisKey)).thenReturn(Map.of());
-        
-        Map<String, Object> recordMap = Map.of(
-                "contextId", "do_123",
-                "contextIdType", "Course",
-                "contextData", """
-                    {
-                      "accessControlId": {
-                        "userGroups": [
-                          {
-                            "userGroupId": "group-123",
-                            "userGroupName": "Test Group",
-                            "userGroupCriteriaList": [
+    private static Stream<Arguments> malformedContextDataCases() {
+        return Stream.of(
+                Arguments.of("noAccessControl", "{}"),
+                Arguments.of("noUserGroups", "{\"accessControlId\": {}}"),
+                Arguments.of("noCriteriaList", """
+                        {
+                          "accessControlId": {
+                            "userGroups": [
                               {
-                                "criteriaKey": "designation",
-                                "criteriaValue": ["invalid", "2"]
+                                "userGroupId": "group-123",
+                                "userGroupName": "Test Group"
                               }
                             ]
                           }
-                        ]
-                      }
-                    }
-                    """
+                        }
+                        """),
+                Arguments.of("invalidCriteriaValues", """
+                        {
+                          "accessControlId": {
+                            "userGroups": [
+                              {
+                                "userGroupId": "group-123",
+                                "userGroupName": "Test Group",
+                                "userGroupCriteriaList": [
+                                  {
+                                    "criteriaKey": "designation",
+                                    "criteriaValue": ["invalid", "2"]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                        """),
+                Arguments.of("missingCriteriaKey", """
+                        {
+                          "accessControlId": {
+                            "userGroups": [
+                              {
+                                "userGroupId": "group-123",
+                                "userGroupName": "Test Group",
+                                "userGroupCriteriaList": [
+                                  {
+                                    "criteriaValue": [1, 2]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                        """)
         );
-        mockForEachAccessRules(List.of(recordMap));
-
-        var result = cacheMgr.getAccessSettingRules();
-        
-        assertEquals(1, result.size());
     }
 
     @Test
-    void testCreateBitmapForAttribute() {
+    void testGetOrLoadAccessSettingRule_cacheLoadedRuleProcessingThrows_logsErrorButStillReturnsRule() {
+        Map<String, Object> cassRecord = new HashMap<>();
+        cassRecord.put(Constants.CONTEXT_ID_KEY, "do_bad");
+        cassRecord.put(Constants.CONTEXT_ID_TYPE, "Course");
+        cassRecord.put(Constants.CONTEXT_DATA_KEY, "{\"accessControlId\": \"not-a-map\"}");
+        when(cassandraOperation.getRecordsByProperties(
+                anyString(), anyString(), any(), any(), any()))
+                .thenReturn(List.of(cassRecord));
+
+        CachedAccessSettingRule result = cacheMgr.getOrLoadAccessSettingRule("do_bad", "Course");
+
+        assertNotNull(result);
+        assertEquals("do_bad", result.getContextId());
+    }
+
+    @Test
+    void testCreateBitSetForAttribute() {
         Collection<Integer> values = Arrays.asList(1, 3, 5);
-        
-        RoaringBitmap result = cacheMgr.createBitmapForAttribute(values);
-        
-        assertTrue(result.contains(1));
-        assertTrue(result.contains(3));
-        assertTrue(result.contains(5));
-        assertFalse(result.contains(2));
-        assertFalse(result.contains(4));
+
+        BitSet result = cacheMgr.createBitSetForAttribute(values);
+
+        assertTrue(result.get(1));
+        assertTrue(result.get(3));
+        assertTrue(result.get(5));
+        assertFalse(result.get(2));
+        assertFalse(result.get(4));
     }
 
     @Test
-    void testCreateBitmapForAttribute_withLargeAndNegativeValues() {
-        // Valid values, a negative value (skipped) and large ids that must be retained
-        List<Integer> values = List.of(1, 5, -1, 40000000, 1145607574, 2000000000);
-        RoaringBitmap bitSet = cacheMgr.createBitmapForAttribute(values);
+    void testCreateBitSetForAttribute_withLargeAndNegativeValues() {
+        // Valid values, negative value, and large out-of-bounds value (e.g. 1145607574)
+        List<Integer> values = List.of(1, 5, -1, 1145607574, 2000000000);
+        BitSet bitSet = cacheMgr.createBitSetForAttribute(values);
 
         assertNotNull(bitSet);
-        assertTrue(bitSet.contains(1));
-        assertTrue(bitSet.contains(5));
-        assertTrue(bitSet.contains(40000000));
-        assertTrue(bitSet.contains(1145607574));
-        assertTrue(bitSet.contains(2000000000));
-        assertFalse(bitSet.contains(0));
-        assertFalse(bitSet.contains(2));
-        assertFalse(bitSet.contains(-1));
-        assertEquals(5, bitSet.getCardinality());
+        assertTrue(bitSet.get(1));
+        assertTrue(bitSet.get(5));
+        assertFalse(bitSet.get(0));
+        assertFalse(bitSet.get(2));
+        // Verify large values were skipped without throwing OOM
+        assertEquals(2, bitSet.cardinality());
     }
 
     @Test
-    void testProcessContextData_withLargeValues_retainsLargeIds() throws Exception {
+    void testProcessContextData_withLargeValues_skipsSafely() throws Exception {
         String ruleWithLargeValues = """
         {
           "accessControlId": {
@@ -333,13 +367,12 @@ class AccessSettingRuleCacheMgrTest {
         Map<String, Object> accessControlId = (Map<String, Object>) contextData.get("accessControlId");
         List<Map<String, Object>> userGroups = (List<Map<String, Object>>) accessControlId.get("userGroups");
         List<Map<String, Object>> criteriaList = (List<Map<String, Object>>) userGroups.get(0).get("userGroupCriteriaList");
-        RoaringBitmap bitSet = (RoaringBitmap) criteriaList.get(0).get("criteriaValue");
+        BitSet bitSet = (BitSet) criteriaList.get(0).get("criteriaValue");
 
         assertNotNull(bitSet);
-        assertTrue(bitSet.contains(1));
-        assertTrue(bitSet.contains(2));
-        assertTrue(bitSet.contains(1145607574));
-        assertEquals(3, bitSet.getCardinality());
+        assertTrue(bitSet.get(1));
+        assertTrue(bitSet.get(2));
+        assertEquals(2, bitSet.cardinality());
     }
 
     @Test

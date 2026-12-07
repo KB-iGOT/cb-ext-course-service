@@ -59,7 +59,7 @@ public class RequestValidator {
         // Check for violations
         if (!violations.isEmpty()) {
             for (ConstraintViolation<CbPlanDto> violation : violations) {
-                String errorMessage = "Validation Error: " + violation.getMessage();
+                String errorMessage = ERR_VALIDATION_PREFIX + violation.getMessage();
                 validationErrors.add(errorMessage);
             }
         }

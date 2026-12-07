@@ -653,7 +653,7 @@ class CbPlanServiceV4ImplTest {
         verify(cbPlanCacheMgrV4).invalidateOrgLookup(ORG_ID, PLAN_YEAR);
         verify(cbPlanCacheMgrV4, never()).invalidateAllOrgLookup(anyString());
         verify(cbPlanCacheMgrV4, never()).invalidateMinistryLookup(anyString(), anyString());
-        verify(versionMgr).bump(eq(Set.of(ORG_ID)), eq(Collections.emptySet()), eq(false), eq(PLAN_YEAR));
+        verify(versionMgr).bump(Set.of(ORG_ID), Collections.emptySet(), false, PLAN_YEAR);
     }
 
     private static ApiResponse successApiResponse() {
@@ -1812,7 +1812,7 @@ class CbPlanServiceV4ImplTest {
         verify(cbPlanCacheMgrV4).invalidateOrgLookup(ORG_ID, PLAN_YEAR);
         verify(cbPlanCacheMgrV4, never()).invalidateAllOrgLookup(anyString());
         verify(cbPlanCacheMgrV4, never()).invalidateMinistryLookup(anyString(), anyString());
-        verify(versionMgr).bump(eq(Set.of(ORG_ID)), eq(Collections.emptySet()), eq(false), eq(PLAN_YEAR));
+        verify(versionMgr).bump(Set.of(ORG_ID), Collections.emptySet(), false, PLAN_YEAR);
     }
 
     @Test
@@ -1824,7 +1824,7 @@ class CbPlanServiceV4ImplTest {
 
         verify(cbPlanCacheMgrV4).invalidateAllOrgLookup(PLAN_YEAR);
         verify(cbPlanCacheMgrV4, never()).invalidateOrgLookup(anyString(), anyString());
-        verify(versionMgr).bump(eq(Collections.emptySet()), eq(Collections.emptySet()), eq(true), eq(PLAN_YEAR));
+        verify(versionMgr).bump(Collections.emptySet(), Collections.emptySet(), true, PLAN_YEAR);
     }
 
     @Test
@@ -1861,8 +1861,8 @@ class CbPlanServiceV4ImplTest {
 
         verify(cbPlanCacheMgrV4).invalidateMinistryLookup(oldMinistryId, PLAN_YEAR);
         verify(cbPlanCacheMgrV4).invalidateMinistryLookup(newMinistryId, PLAN_YEAR);
-        verify(versionMgr).bump(eq(Collections.emptySet()), eq(Set.of(oldMinistryId, newMinistryId)), eq(false),
-                eq(PLAN_YEAR));
+        verify(versionMgr).bump(Collections.emptySet(), Set.of(oldMinistryId, newMinistryId), false,
+                PLAN_YEAR);
     }
 
     @Test

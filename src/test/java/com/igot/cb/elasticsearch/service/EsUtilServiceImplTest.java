@@ -1324,7 +1324,7 @@ class EsUtilServiceImplTest {
     }
 
     @Test
-    void deleteDocument_whenClientSucceeds_returnsTrue() throws Exception {
+    void deleteDocument_whenClientSucceeds_returnsTrue() {
         boolean result = esUtilService.deleteDocument("test-index", "doc-1");
         assertTrue(result);
     }

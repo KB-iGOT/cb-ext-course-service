@@ -17,6 +17,8 @@ import com.igot.cb.util.UserProfileUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -2163,25 +2165,20 @@ class CbPlanServiceV4ImplTest {
         assertTrue(result.isEmpty());
     }
 
-    @Test
-    void rollbackElasticSearchDocument_successfulRollback_doesNotThrow() {
+    @ParameterizedTest
+    @CsvSource(value = {
+            "rollbackElasticSearchDocument, OK",
+            "rollbackElasticSearchDocument, NULL",
+            "rollbackRetireEsDocument, OK",
+            "rollbackRetireEsDocument, NULL"
+    }, nullValues = "NULL")
+    void rollbackEsDocument_variants_doNotThrow(String methodName, String esUpdateResult) {
         when(serverProperties.getCpPlanIndex()).thenReturn("cbplan_index");
         when(serverProperties.getElasticCbPlanJsonPath()).thenReturn("$.");
         when(esUtilService.updateDocument(anyString(), anyString(), anyString(), anyMap(), anyString()))
-                .thenReturn("OK");
+                .thenReturn(esUpdateResult);
 
-        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "rollbackElasticSearchDocument",
-                PLAN_ID, new HashMap<>()));
-    }
-
-    @Test
-    void rollbackElasticSearchDocument_failedRollback_doesNotThrow() {
-        when(serverProperties.getCpPlanIndex()).thenReturn("cbplan_index");
-        when(serverProperties.getElasticCbPlanJsonPath()).thenReturn("$.");
-        when(esUtilService.updateDocument(anyString(), anyString(), anyString(), anyMap(), anyString()))
-                .thenReturn(null);
-
-        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "rollbackElasticSearchDocument",
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, methodName,
                 PLAN_ID, new HashMap<>()));
     }
 
@@ -2404,28 +2401,6 @@ class CbPlanServiceV4ImplTest {
         List<Map<String, Object>> normalized = (List<Map<String, Object>>) doc.get(Constants.CONTENT_LIST);
         assertEquals("do_123", normalized.get(0).get(Constants.IDENTIFIER));
         assertEquals(false, normalized.get(0).get(Constants.MANDATORY));
-    }
-
-    @Test
-    void rollbackRetireEsDocument_successfulRollback_doesNotThrow() {
-        when(serverProperties.getCpPlanIndex()).thenReturn("idx");
-        when(serverProperties.getElasticCbPlanJsonPath()).thenReturn("$.");
-        when(esUtilService.updateDocument(anyString(), anyString(), anyString(), anyMap(), anyString()))
-                .thenReturn("OK");
-
-        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "rollbackRetireEsDocument",
-                PLAN_ID, new HashMap<>()));
-    }
-
-    @Test
-    void rollbackRetireEsDocument_failedRollback_doesNotThrow() {
-        when(serverProperties.getCpPlanIndex()).thenReturn("idx");
-        when(serverProperties.getElasticCbPlanJsonPath()).thenReturn("$.");
-        when(esUtilService.updateDocument(anyString(), anyString(), anyString(), anyMap(), anyString()))
-                .thenReturn(null);
-
-        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(cbPlanService, "rollbackRetireEsDocument",
-                PLAN_ID, new HashMap<>()));
     }
 
     @Test

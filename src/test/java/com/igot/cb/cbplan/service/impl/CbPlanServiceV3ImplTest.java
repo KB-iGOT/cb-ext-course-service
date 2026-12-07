@@ -1511,7 +1511,7 @@ class CbPlanServiceV3ImplTest {
     }
 
     @Test
-    void extractDraftFields_allKnownFieldsExtracted() throws Exception {
+    void extractDraftFields_allKnownFieldsExtracted() {
         Map<String, Object> draft = new HashMap<>();
         draft.put(Constants.IS_APAR, true);
         draft.put(Constants.ORG_SCOPE, Constants.SINGLE);
@@ -1537,7 +1537,7 @@ class CbPlanServiceV3ImplTest {
     }
 
     @Test
-    void extractDraftFields_emptyDraft_returnsEmptyMap() throws Exception {
+    void extractDraftFields_emptyDraft_returnsEmptyMap() {
         Map<String, Object> result = ReflectionTestUtils.invokeMethod(cbPlanService, "extractDraftFields", new HashMap<>());
 
         assertTrue(result.isEmpty());

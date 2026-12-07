@@ -204,4 +204,80 @@ class CbExtServerPropertiesTest {
         assertEquals("user,rootorgid,group", properties.getProviderAccessSettingsAllowedCriteriaKeys());
         assertEquals("50,100", properties.getProviderLicenceAlertThresholds());
     }
+
+    @Test
+    void testRemainingV3V4AndUserGroupGettersAndSetters() {
+        CbExtServerProperties properties = new CbExtServerProperties();
+
+        properties.setLocalBasePath("/tmp/base");
+        properties.setCbPlanEnrichedContentFields("field1,field2,field3");
+        properties.setCbPlanV3BatchSize(50);
+        properties.setCbPlanV3CacheTtlMinutes(60);
+        properties.setCbPlanV3CaffineCacheMaxSize(1000);
+        properties.setCbPlanV3RedisCacheTtlSeconds(3600);
+        properties.setCassandraQueryLimitPrimaryKey(10);
+        properties.setCassandraQueryLimitUserExtendedProfile(20);
+        properties.setUserGroupUpdateAuthorizedRole("ADMIN");
+        properties.setCbPlanV4UserGroupBatchSize(25);
+        properties.setUserGroupIndex("usergroup-index");
+        properties.setElasticUserGroupJsonPath("usergroup.json");
+        properties.setSbSearchServiceHost("http://search-host");
+        properties.setSbCompositeV4Search("/v4/search");
+        properties.setModeratedCourseSearchRequest("{}");
+        properties.setEnrolmentDictionaryUrl("http://enrolment-url");
+        properties.setLmsServiceHost("http://lms-host");
+        properties.setStandaloneAssessmentSearchRequest("{}");
+        properties.setEnrollmentDetailsUrl("http://enrollment-details");
+        properties.setUserGroupEditUnauthorizedMsg("unauthorized");
+        properties.setUserGroupEditMissingRoleMsg("missing role");
+        properties.setCbPlanV4Keyspace("keyspace");
+        properties.setCbPlanV4PlanTable("plan_table");
+        properties.setCbPlanV4UserGroupTable("usergroup_table");
+        properties.setCbPlanV4LookupByOrgTable("lookup_org_table");
+        properties.setCbPlanV4LookupByAllOrgTable("lookup_all_org_table");
+        properties.setCbPlanV4LookupByMinistryOrStateIdTable("lookup_ministry_table");
+        properties.setCbPlanV4ContentLookupTable("content_lookup_table");
+        properties.setUserGroupAllowMultipleRootOrgIds(true);
+        properties.setUserGroupAllowEmptyRootOrgIds(true);
+        properties.setCbPlanContentSyncAsync(false);
+        properties.setCbPlanV4DictionaryRedisCacheTtlSeconds(1800);
+        properties.setCbPlanV4CaLinkedRetireWarning("warning message");
+        properties.setCbPlanV4CacheInvalidateAsync(true);
+
+        assertEquals("/tmp/base", properties.getLocalBasePath());
+        assertEquals("field1,field2,field3", properties.getCbPlanEnrichedContentFields());
+        assertEquals(List.of("field1", "field2", "field3"), properties.getCbPlanEnrichedContentFieldsList());
+        assertEquals(50, properties.getCbPlanV3BatchSize());
+        assertEquals(60, properties.getCbPlanV3CacheTtlMinutes());
+        assertEquals(1000, properties.getCbPlanV3CaffineCacheMaxSize());
+        assertEquals(3600, properties.getCbPlanV3RedisCacheTtlSeconds());
+        assertEquals(10, properties.getCassandraQueryLimitPrimaryKey());
+        assertEquals(20, properties.getCassandraQueryLimitUserExtendedProfile());
+        assertEquals("ADMIN", properties.getUserGroupUpdateAuthorizedRole());
+        assertEquals(25, properties.getCbPlanV4UserGroupBatchSize());
+        assertEquals("usergroup-index", properties.getUserGroupIndex());
+        assertEquals("usergroup.json", properties.getElasticUserGroupJsonPath());
+        assertEquals("http://search-host", properties.getSbSearchServiceHost());
+        assertEquals("/v4/search", properties.getSbCompositeV4Search());
+        assertEquals("{}", properties.getModeratedCourseSearchRequest());
+        assertEquals("http://enrolment-url", properties.getEnrolmentDictionaryUrl());
+        assertEquals("http://lms-host", properties.getLmsServiceHost());
+        assertEquals("{}", properties.getStandaloneAssessmentSearchRequest());
+        assertEquals("http://enrollment-details", properties.getEnrollmentDetailsUrl());
+        assertEquals("unauthorized", properties.getUserGroupEditUnauthorizedMsg());
+        assertEquals("missing role", properties.getUserGroupEditMissingRoleMsg());
+        assertEquals("keyspace", properties.getCbPlanV4Keyspace());
+        assertEquals("plan_table", properties.getCbPlanV4PlanTable());
+        assertEquals("usergroup_table", properties.getCbPlanV4UserGroupTable());
+        assertEquals("lookup_org_table", properties.getCbPlanV4LookupByOrgTable());
+        assertEquals("lookup_all_org_table", properties.getCbPlanV4LookupByAllOrgTable());
+        assertEquals("lookup_ministry_table", properties.getCbPlanV4LookupByMinistryOrStateIdTable());
+        assertEquals("content_lookup_table", properties.getCbPlanV4ContentLookupTable());
+        assertTrue(properties.isUserGroupAllowMultipleRootOrgIds());
+        assertTrue(properties.isUserGroupAllowEmptyRootOrgIds());
+        assertFalse(properties.isCbPlanContentSyncAsync());
+        assertEquals(1800, properties.getCbPlanV4DictionaryRedisCacheTtlSeconds());
+        assertEquals("warning message", properties.getCbPlanV4CaLinkedRetireWarning());
+        assertTrue(properties.isCbPlanV4CacheInvalidateAsync());
+    }
 }

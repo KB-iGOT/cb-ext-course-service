@@ -17,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -403,6 +404,258 @@ class ContentInfoUtilCbPlanV4Test {
         assertThat(result.get(Constants.APAR)).isEmpty();
         assertThat(result.get(Constants.TRAINING_PLAN)).isEmpty();
         assertThat(result.get(Constants.AI_CBP)).isEmpty();
+    }
+
+    private ApiResponse courseAccessResponse(List<Map<String, Object>> courses) {
+        ApiResponse response = new ApiResponse();
+        Map<String, Object> result = new HashMap<>();
+        result.put(Constants.CONTENT, courses);
+        response.setResult(result);
+        return response;
+    }
+
+    @Test
+    void getAssignedCourseIds_returnsIdentifiers() {
+        Map<String, Object> course = new HashMap<>();
+        course.put(Constants.IDENTIFIER, CONTENT_ID_1);
+        ApiResponse response = courseAccessResponse(List.of(course));
+        when(courseAccessService.getAssignedCoursesForUserByAdmin(anyString(), any(), anyString()))
+                .thenReturn(response);
+
+        List<String> result = contentInfoUtil.getAssignedCourseIds("user1", "Course", AUTH_TOKEN);
+
+        assertThat(result).containsExactly(CONTENT_ID_1);
+    }
+
+    @Test
+    void getAssignedCourseIds_nullResult_returnsEmptyList() {
+        ApiResponse response = new ApiResponse();
+        response.setResult(null);
+        when(courseAccessService.getAssignedCoursesForUserByAdmin(anyString(), any(), anyString()))
+                .thenReturn(response);
+
+        List<String> result = contentInfoUtil.getAssignedCourseIds("user1", "Course", AUTH_TOKEN);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void getAssignedCourseIds_exception_returnsEmptyList() {
+        when(courseAccessService.getAssignedCoursesForUserByAdmin(anyString(), any(), anyString()))
+                .thenThrow(new RuntimeException("boom"));
+
+        List<String> result = contentInfoUtil.getAssignedCourseIds("user1", "Course", AUTH_TOKEN);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void callEnrolmentDictionaryApi_returnsDictionary() {
+        when(serverProperties.getLmsServiceHost()).thenReturn("http://lms");
+        when(serverProperties.getEnrolmentDictionaryUrl()).thenReturn("/enrolment");
+        Map<String, Object> apiResponse = new HashMap<>();
+        Map<String, Object> result = new HashMap<>();
+        Map<String, Object> dictionary = new HashMap<>();
+        dictionary.put(CONTENT_ID_1, Map.of("status", 1));
+        result.put(Constants.RESPONSE, dictionary);
+        apiResponse.put(Constants.RESULT, result);
+        when(outboundRequestHandlerService.fetchResultUsingGet(anyString(), any())).thenReturn(apiResponse);
+
+        Map<String, Map<String, Object>> dict = contentInfoUtil.callEnrolmentDictionaryApi(AUTH_TOKEN);
+
+        assertThat(dict).containsKey(CONTENT_ID_1);
+    }
+
+    @Test
+    void callEnrolmentDictionaryApi_emptyResponse_returnsEmptyMap() {
+        when(serverProperties.getLmsServiceHost()).thenReturn("http://lms");
+        when(serverProperties.getEnrolmentDictionaryUrl()).thenReturn("/enrolment");
+        when(outboundRequestHandlerService.fetchResultUsingGet(anyString(), any())).thenReturn(Collections.emptyMap());
+
+        Map<String, Map<String, Object>> dict = contentInfoUtil.callEnrolmentDictionaryApi(AUTH_TOKEN);
+
+        assertThat(dict).isEmpty();
+    }
+
+    @Test
+    void callEnrolmentDictionaryApi_missingResponseKey_returnsEmptyMap() {
+        when(serverProperties.getLmsServiceHost()).thenReturn("http://lms");
+        when(serverProperties.getEnrolmentDictionaryUrl()).thenReturn("/enrolment");
+        Map<String, Object> apiResponse = new HashMap<>();
+        apiResponse.put(Constants.RESULT, new HashMap<>());
+        when(outboundRequestHandlerService.fetchResultUsingGet(anyString(), any())).thenReturn(apiResponse);
+
+        Map<String, Map<String, Object>> dict = contentInfoUtil.callEnrolmentDictionaryApi(AUTH_TOKEN);
+
+        assertThat(dict).isEmpty();
+    }
+
+    @Test
+    void getFilteredCaProgramIdentifiers_excludesExpiredAndCompleted() {
+        Map<String, Object> activeCourse = new HashMap<>();
+        activeCourse.put(Constants.IDENTIFIER, CONTENT_ID_1);
+        activeCourse.put(Constants.END_DATE_KEY, LocalDate.now().plusDays(5).toString());
+
+        Map<String, Object> expiredCourse = new HashMap<>();
+        expiredCourse.put(Constants.IDENTIFIER, CONTENT_ID_2);
+        expiredCourse.put(Constants.END_DATE_KEY, LocalDate.now().minusDays(5).toString());
+
+        Map<String, Object> noEndDateCourse = new HashMap<>();
+        noEndDateCourse.put(Constants.IDENTIFIER, CONTENT_ID_3);
+
+        ApiResponse response = courseAccessResponse(List.of(activeCourse, expiredCourse, noEndDateCourse));
+        when(courseAccessService.getAssignedCoursesForUserByAdmin(anyString(), any(), anyString()))
+                .thenReturn(response);
+
+        List<String> result = contentInfoUtil.getFilteredCaProgramIdentifiers("user1", AUTH_TOKEN, new HashMap<>());
+
+        assertThat(result).containsExactlyInAnyOrder(CONTENT_ID_1, CONTENT_ID_3);
+    }
+
+    @Test
+    void getFilteredCaProgramIdentifiers_noAssignedCourses_returnsEmptyList() {
+        ApiResponse response = courseAccessResponse(Collections.emptyList());
+        when(courseAccessService.getAssignedCoursesForUserByAdmin(anyString(), any(), anyString()))
+                .thenReturn(response);
+
+        List<String> result = contentInfoUtil.getFilteredCaProgramIdentifiers("user1", AUTH_TOKEN, new HashMap<>());
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void getStandaloneAssessmentIdentifiersFromSystem_returnsIdentifiers() throws Exception {
+        when(serverProperties.getStandaloneAssessmentSearchRequest()).thenReturn("{}");
+        when(serverProperties.getSbSearchServiceHost()).thenReturn("http://search");
+        when(serverProperties.getSbCompositeV4Search()).thenReturn("/v4/search");
+        Map<String, Object> content = Map.of(Constants.IDENTIFIER, CONTENT_ID_1);
+        Map<String, Object> result = Map.of(Constants.CONTENT, List.of(content));
+        Map<String, Object> searchResponse = Map.of(Constants.RESULT, result);
+        when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), any(), eq(null)))
+                .thenReturn(searchResponse);
+
+        List<String> ids = contentInfoUtil.getStandaloneAssessmentIdentifiersFromSystem();
+
+        assertThat(ids).containsExactly(CONTENT_ID_1);
+    }
+
+    @Test
+    void getStandaloneAssessmentIdentifiersFromSystem_exception_returnsEmptyList() {
+        when(serverProperties.getStandaloneAssessmentSearchRequest()).thenReturn("not-json");
+
+        List<String> ids = contentInfoUtil.getStandaloneAssessmentIdentifiersFromSystem();
+
+        assertThat(ids).isEmpty();
+    }
+
+    @Test
+    void callAssessmentEnrollmentDetailsApi_emptyIds_returnsEmptyMap() {
+        Map<String, Map<String, Object>> result =
+                contentInfoUtil.callAssessmentEnrollmentDetailsApi(AUTH_TOKEN, Collections.emptyList());
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void callAssessmentEnrollmentDetailsApi_returnsIndexedByCourseId() {
+        when(serverProperties.getLmsServiceHost()).thenReturn("http://lms");
+        when(serverProperties.getEnrollmentDetailsUrl()).thenReturn("/enrollment");
+        Map<String, Object> course = new HashMap<>();
+        course.put(Constants.COURSE_ID, CONTENT_ID_1);
+        Map<String, Object> result = Map.of(Constants.COURSES, List.of(course));
+        Map<String, Object> apiResponse = Map.of(Constants.RESULT, result);
+        when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), any(), any()))
+                .thenReturn(apiResponse);
+
+        Map<String, Map<String, Object>> dict =
+                contentInfoUtil.callAssessmentEnrollmentDetailsApi(AUTH_TOKEN, List.of(CONTENT_ID_1));
+
+        assertThat(dict).containsKey(CONTENT_ID_1);
+    }
+
+    @Test
+    void callAssessmentEnrollmentDetailsApi_emptyApiResponse_returnsEmptyMap() {
+        when(serverProperties.getLmsServiceHost()).thenReturn("http://lms");
+        when(serverProperties.getEnrollmentDetailsUrl()).thenReturn("/enrollment");
+        when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), any(), any()))
+                .thenReturn(Collections.emptyMap());
+
+        Map<String, Map<String, Object>> dict =
+                contentInfoUtil.callAssessmentEnrollmentDetailsApi(AUTH_TOKEN, List.of(CONTENT_ID_1));
+
+        assertThat(dict).isEmpty();
+    }
+
+    @Test
+    void filterStandaloneAssessmentIdentifiers_filtersCorrectly() {
+        Map<String, Object> completed = Map.of("status", 2);
+        Map<String, Object> activeBatchEnrollment = new HashMap<>();
+        Map<String, Object> content = new HashMap<>();
+        Map<String, Object> batch = new HashMap<>();
+        batch.put("endDate", LocalDate.now().plusDays(1).toString());
+        content.put("batches", List.of(batch));
+        activeBatchEnrollment.put("content", content);
+        activeBatchEnrollment.put("status", 0);
+
+        Map<String, Map<String, Object>> enrollmentDictionary = new HashMap<>();
+        enrollmentDictionary.put(CONTENT_ID_2, completed);
+        enrollmentDictionary.put(CONTENT_ID_3, activeBatchEnrollment);
+
+        List<String> result = contentInfoUtil.filterStandaloneAssessmentIdentifiers(
+                List.of(CONTENT_ID_1, CONTENT_ID_2, CONTENT_ID_3), enrollmentDictionary);
+
+        assertThat(result).containsExactly(CONTENT_ID_3);
+    }
+
+    @Test
+    void filterStandaloneAssessmentIdentifiers_emptyIds_returnsEmptyList() {
+        List<String> result = contentInfoUtil.filterStandaloneAssessmentIdentifiers(
+                Collections.emptyList(), new HashMap<>());
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void getModeratedContentIdentifiers_cacheHit_returnsCachedEntry() throws Exception {
+        ObjectMapper realMapper = new ObjectMapper();
+        Map<String, Object> cached = new HashMap<>();
+        cached.put("org1", Map.of(Constants.IDENTIFIERS, List.of(CONTENT_ID_1), Constants.COUNT, 1));
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(realMapper.writeValueAsString(cached));
+
+        Map<String, Object> result = contentInfoUtil.getModeratedContentIdentifiers("user1", "org1");
+
+        assertThat(result.get(Constants.COUNT)).isEqualTo(1);
+    }
+
+    @Test
+    void getModeratedContentIdentifiers_cacheMiss_fetchesAndCaches() throws Exception {
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        when(userAndOrgService.readUserProfile(anyString(), eq(null))).thenReturn(new HashMap<>());
+        when(serverProperties.getModeratedCourseSearchRequest()).thenReturn("{\"request\":{\"filters\":{}}}");
+        when(serverProperties.getSbSearchServiceHost()).thenReturn("http://search");
+        when(serverProperties.getSbCompositeV4Search()).thenReturn("/v4/search");
+        Map<String, Object> content = Map.of(Constants.IDENTIFIER, CONTENT_ID_1);
+        Map<String, Object> searchResult = Map.of(Constants.CONTENT, List.of(content), Constants.COUNT, 1);
+        Map<String, Object> searchResponse = Map.of(Constants.RESULT, searchResult);
+        when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), any(), eq(null)))
+                .thenReturn(searchResponse);
+
+        Map<String, Object> result = contentInfoUtil.getModeratedContentIdentifiers("user1", "org1");
+
+        assertThat(result.get(Constants.IDENTIFIERS)).isEqualTo(List.of(CONTENT_ID_1));
+        verify(redisCacheMgr).putInCache(anyString(), anyString());
+    }
+
+    @Test
+    void getModeratedContentIdentifiers_searchFails_returnsEmptyResult() throws Exception {
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        when(userAndOrgService.readUserProfile(anyString(), eq(null))).thenReturn(new HashMap<>());
+        when(serverProperties.getModeratedCourseSearchRequest()).thenReturn("not-json");
+
+        Map<String, Object> result = contentInfoUtil.getModeratedContentIdentifiers("user1", "org1");
+
+        assertThat(result.get(Constants.COUNT)).isEqualTo(0);
+        assertThat(result.get(Constants.IDENTIFIERS)).isEqualTo(Collections.emptyList());
     }
 
 }

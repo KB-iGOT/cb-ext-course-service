@@ -46,6 +46,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import org.mockito.ArgumentCaptor;
@@ -60,7 +61,22 @@ class CbPlanServiceV4ImplTest {
     private static final String PLAN_YEAR = "2026-27";
     private static final String CA_LINKED_ID_VALUE = "ca-assessment-001";
     private static final String CA_LINKED_RETIRE_WARNING = "This Training Plan is linked to a Comprehensive Assessment. Remove the CA link if you want to fully decouple the plan.";
-
+    private static final String CONTENT_ID_PLATFORM = "do_1";
+    private static final String CONTENT_ID_PLATFORM_SECOND = "do_2";
+    private static final String CONTENT_ID_EXTERNAL = "ext_1";
+    private static final String CONTENT_ID_UNKNOWN_PREFIX = "abc_1";
+    private static final String CONTENT_ID_UPPERCASE_PREFIX = "DO_1";
+    private static final String PARTNER_ID_KEY = "contentPartnerId";
+    private static final String COURSE_TYPE_KEY = "externalCourseType";
+    private static final String PARTNER_CODE_KEY = "partnerCode";
+    private static final String PARTNER_ID_VALUE = "f9c8361a-2e7d-414b-aed9-19618165fa54";
+    private static final String COURSE_TYPE_VALUE = "paid";
+    private static final String PARTNER_CODE_VALUE = "IGOT-SIMPLILEARN-F9C83";
+    private static final String CONTENT_NAME_KEY = "name";
+    private static final String CONTENT_NAME_VALUE = "Course name";
+    private static final String READ_FAILURE = "read failed";
+    private static final int NON_CONTENT_ITEM = 1;
+    
     @Mock
     private CassandraOperation cassandraOperation;
 
@@ -455,7 +471,7 @@ class CbPlanServiceV4ImplTest {
     }
 
     @Test
-    void updateCbPlan_liveWithValidContentList_normalizesBeforeStagingDraft() {
+    void updateCbPlan_liveWithValidContentList_normalizesBeforeStagingDraft() throws JsonProcessingException {
         mockAuthSuccess();
         when(validationService.validatePlanIdExists(any(), any())).thenReturn(true);
         Map<String, Object> existingCbPlan = new HashMap<>();
@@ -471,12 +487,10 @@ class CbPlanServiceV4ImplTest {
                 .thenReturn(Map.of(Constants.CONTENT_LIST, List.of("do_1")));
         when(cassandraOperation.updateRecord(anyString(), anyString(), anyMap(), anyMap()))
                 .thenReturn(Map.of(Constants.RESPONSE, Constants.SUCCESS));
-        Map<String, Object> content = new HashMap<>();
-        content.put(Constants.ID, "do_1");
-        content.put(Constants.MANDATORY, "true");
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.ID, PLAN_ID);
-        requestMap.put(Constants.CONTENT_LIST, List.of(content));
+        requestMap.put(Constants.CONTENT_LIST, List.of(platformItem(CONTENT_ID_PLATFORM)));
 
         ApiResponse response = cbPlanService.updateCbPlan(apiRequest(requestMap), TOKEN);
 
@@ -485,7 +499,7 @@ class CbPlanServiceV4ImplTest {
     }
 
     @Test
-    void updateCbPlan_liveWithInvalidContentList_returns400WithoutBuildingDraft() {
+    void updateCbPlan_liveWithInvalidContentList_returns400WithoutBuildingDraft() throws JsonProcessingException {
         // Regression test: contentList submitted as {id, mandatory} objects must be
         // rejected here rather than silently persisted unnormalized into draftData,
         // which previously broke the next read or republish.
@@ -497,9 +511,12 @@ class CbPlanServiceV4ImplTest {
         mockExistingPlan(existingCbPlan);
         when(validationService.isUnauthorizedToUpdate(eq(USER_ID), anyMap(), any(), any())).thenReturn(false);
         when(validationService.validateAndNormalizeContentList(anyMap())).thenReturn(List.of("mandatory is required"));
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        Map<String, Object> itemWithoutMandatory = new HashMap<>();
+        itemWithoutMandatory.put(Constants.IDENTIFIER, CONTENT_ID_PLATFORM);
         Map<String, Object> requestMap = new HashMap<>();
         requestMap.put(Constants.ID, PLAN_ID);
-        requestMap.put(Constants.CONTENT_LIST, List.of(new HashMap<>()));
+        requestMap.put(Constants.CONTENT_LIST, List.of(itemWithoutMandatory));
 
         ApiResponse response = cbPlanService.updateCbPlan(apiRequest(requestMap), TOKEN);
 
@@ -2054,5 +2071,469 @@ class CbPlanServiceV4ImplTest {
         cbPlanService.publishCbPlan(requestWithPlanId(), TOKEN);
 
         verify(validationService).validateContextDataForLivePlanV4(anyMap(), eq(false), eq(ORG_ID), any(), any(), any());
+    }
+
+
+    private static Map<String, Object> platformItem(String contentId) {
+        Map<String, Object> item = new HashMap<>();
+        item.put(Constants.IDENTIFIER, contentId);
+        item.put(Constants.MANDATORY, true);
+        return item;
+    }
+
+    private static Map<String, Object> withPartnerFields(Map<String, Object> item) {
+        item.put(PARTNER_ID_KEY, PARTNER_ID_VALUE);
+        item.put(COURSE_TYPE_KEY, COURSE_TYPE_VALUE);
+        item.put(PARTNER_CODE_KEY, PARTNER_CODE_VALUE);
+        return item;
+    }
+
+    private static Map<String, Object> contentWithStatus(String status) {
+        Map<String, Object> content = new HashMap<>();
+        content.put(Constants.STATUS, status);
+        return content;
+    }
+
+    private static ApiRequest requestWithContentList(Object contentList) {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.CONTENT_LIST, contentList);
+        return apiRequest(requestMap);
+    }
+
+    private static Map<String, Object> updateRequestMap(Object contentList) {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put(Constants.ID, PLAN_ID);
+        requestMap.put(Constants.CONTENT_LIST, contentList);
+        return requestMap;
+    }
+
+    private void mockContentStatus(String contentId, String status) throws JsonProcessingException {
+        when(contentLookupService.getContentMetadata(contentId)).thenReturn(contentWithStatus(status));
+    }
+
+    private void mockLivePlanForUpdate() {
+        when(validationService.validatePlanIdExists(any(), any())).thenReturn(true);
+        Map<String, Object> existingCbPlan = new HashMap<>();
+        existingCbPlan.put(Constants.CREATED_BY, USER_ID);
+        existingCbPlan.put(Constants.STATUS, Constants.LIVE);
+        mockExistingPlan(existingCbPlan);
+    }
+
+    private void assertContentRejected(ApiResponse response, String expectedMessagePrefix) {
+        assertEquals(Constants.FAILED, response.getParams().getStatus());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+        assertTrue(response.getParams().getErr().startsWith(expectedMessagePrefix));
+        verify(validationService, never()).validateRequest(any(), anyBoolean(), anyString(), any());
+        verify(cassandraOperation, never()).insertRecord(anyString(), anyString(), anyMap(),
+                any(BooleanSupplier.class), any(Runnable.class));
+    }
+
+    private void assertContentAccepted() {
+        verify(validationService).validateRequest(any(), anyBoolean(), anyString(), any());
+    }
+
+    private void assertNoContentRead() throws JsonProcessingException {
+        verify(contentLookupService, never()).getContentMetadata(anyString());
+    }
+
+    @Test
+    void createCbPlan_allPlatformContentLive_passesContentValidation() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        mockContentStatus(CONTENT_ID_PLATFORM_SECOND, Constants.LIVE);
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(requestWithContentList(
+                List.of(platformItem(CONTENT_ID_PLATFORM), platformItem(CONTENT_ID_PLATFORM_SECOND))), null, TOKEN);
+
+        assertContentAccepted();
+    }
+
+    @Test
+    void createCbPlan_externalContentLive_passesContentValidation() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_EXTERNAL, Constants.LIVE);
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(requestWithContentList(List.of(platformItem(CONTENT_ID_EXTERNAL))), null, TOKEN);
+
+        assertContentAccepted();
+        verify(contentLookupService).getContentMetadata(CONTENT_ID_EXTERNAL);
+    }
+
+    @Test
+    void createCbPlan_platformIdWithPartnerFields_partnerFieldsIgnored() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(requestWithContentList(
+                List.of(withPartnerFields(platformItem(CONTENT_ID_PLATFORM)))), null, TOKEN);
+
+        assertContentAccepted();
+    }
+
+    @Test
+    void createCbPlan_duplicateIds_readOnce() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(requestWithContentList(
+                List.of(platformItem(CONTENT_ID_PLATFORM), platformItem(CONTENT_ID_PLATFORM))), null, TOKEN);
+
+        assertContentAccepted();
+        verify(contentLookupService, times(1)).getContentMetadata(CONTENT_ID_PLATFORM);
+    }
+
+    @Test
+    void createCbPlan_platformContentNotLive_returns400() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.RETIRED);
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(platformItem(CONTENT_ID_PLATFORM))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_LIVE);
+        assertTrue(response.getParams().getErr().contains(CONTENT_ID_PLATFORM));
+    }
+
+    @Test
+    void createCbPlan_externalContentNotLive_returns400() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_EXTERNAL, Constants.RETIRED);
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(platformItem(CONTENT_ID_EXTERNAL))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_LIVE);
+        assertTrue(response.getParams().getErr().contains(CONTENT_ID_EXTERNAL));
+    }
+
+    @Test
+    void createCbPlan_plainIdListNotLive_returns400() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.RETIRED);
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(CONTENT_ID_PLATFORM)), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_LIVE);
+    }
+
+    @Test
+    void createCbPlan_contentNotFound_returns400NotVerifiable() {
+        mockAuthSuccess();
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(platformItem(CONTENT_ID_PLATFORM))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_VERIFIABLE);
+        assertTrue(response.getParams().getErr().contains(CONTENT_ID_PLATFORM));
+    }
+
+    @Test
+    void createCbPlan_contentWithoutStatus_returns400NotVerifiable() throws JsonProcessingException {
+        mockAuthSuccess();
+        when(contentLookupService.getContentMetadata(CONTENT_ID_PLATFORM))
+                .thenReturn(Map.of(CONTENT_NAME_KEY, CONTENT_NAME_VALUE));
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(platformItem(CONTENT_ID_PLATFORM))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_VERIFIABLE);
+    }
+
+    @Test
+    void createCbPlan_contentReadThrows_returns400NotVerifiable() throws JsonProcessingException {
+        mockAuthSuccess();
+        when(contentLookupService.getContentMetadata(CONTENT_ID_PLATFORM))
+                .thenThrow(new JsonProcessingException(READ_FAILURE) {
+                });
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(platformItem(CONTENT_ID_PLATFORM))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_VERIFIABLE);
+    }
+
+    @Test
+    void createCbPlan_notLiveAndUnverifiable_reportsBothInOneResponse() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.RETIRED);
+
+        ApiResponse response = cbPlanService.createCbPlan(requestWithContentList(
+                List.of(platformItem(CONTENT_ID_PLATFORM), platformItem(CONTENT_ID_PLATFORM_SECOND))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_LIVE);
+        String error = response.getParams().getErr();
+        assertTrue(error.contains(Constants.ERR_CONTENT_NOT_VERIFIABLE));
+        assertTrue(error.contains(CONTENT_ID_PLATFORM));
+        assertTrue(error.contains(CONTENT_ID_PLATFORM_SECOND));
+    }
+
+    @Test
+    void createCbPlan_platformAndExternalCoursesTogetherLive_checksEachCourse() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        mockContentStatus(CONTENT_ID_EXTERNAL, Constants.LIVE);
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(requestWithContentList(
+                List.of(platformItem(CONTENT_ID_PLATFORM), platformItem(CONTENT_ID_EXTERNAL))), null, TOKEN);
+
+        assertContentAccepted();
+        verify(contentLookupService).getContentMetadata(CONTENT_ID_PLATFORM);
+        verify(contentLookupService).getContentMetadata(CONTENT_ID_EXTERNAL);
+    }
+
+    @Test
+    void createCbPlan_platformAndExternalCoursesTogether_onlyNotLiveCourseReported() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.RETIRED);
+        mockContentStatus(CONTENT_ID_EXTERNAL, Constants.LIVE);
+
+        ApiResponse response = cbPlanService.createCbPlan(requestWithContentList(
+                List.of(platformItem(CONTENT_ID_PLATFORM), platformItem(CONTENT_ID_EXTERNAL))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_LIVE);
+        assertTrue(response.getParams().getErr().contains(CONTENT_ID_PLATFORM));
+        assertFalse(response.getParams().getErr().contains(CONTENT_ID_EXTERNAL));
+    }
+
+    @Test
+    void createCbPlan_platformAndExternalPlainIdsTogetherLive_passes() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        mockContentStatus(CONTENT_ID_EXTERNAL, Constants.LIVE);
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(requestWithContentList(List.of(CONTENT_ID_PLATFORM, CONTENT_ID_EXTERNAL)), null, TOKEN);
+
+        assertContentAccepted();
+    }
+
+    @Test
+    void createCbPlan_unknownPrefix_returns400WithoutReading() throws JsonProcessingException {
+        mockAuthSuccess();
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(platformItem(CONTENT_ID_UNKNOWN_PREFIX))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_INVALID_IDENTIFIER);
+        assertTrue(response.getParams().getErr().contains(CONTENT_ID_UNKNOWN_PREFIX));
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_uppercasePrefix_returns400WithoutReading() throws JsonProcessingException {
+        mockAuthSuccess();
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(platformItem(CONTENT_ID_UPPERCASE_PREFIX))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_INVALID_IDENTIFIER);
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_barePrefix_returns400WithoutReading() throws JsonProcessingException {
+        mockAuthSuccess();
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(platformItem(Constants.PLATFORM_CONTENT_PREFIX))), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_INVALID_IDENTIFIER);
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_missingIdentifier_returns400WithoutReading() throws JsonProcessingException {
+        mockAuthSuccess();
+        Map<String, Object> item = new HashMap<>();
+        item.put(Constants.MANDATORY, true);
+
+        ApiResponse response = cbPlanService.createCbPlan(requestWithContentList(List.of(item)), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_ID_REQUIRED);
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_courseObjectsAndPlainIdsInOneList_returns400WithoutReading() throws JsonProcessingException {
+        mockAuthSuccess();
+
+        ApiResponse response = cbPlanService.createCbPlan(requestWithContentList(
+                List.of(platformItem(CONTENT_ID_PLATFORM), CONTENT_ID_PLATFORM_SECOND)), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_LIST_ITEM_TYPE_MISMATCH);
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_nonContentItems_returns400ItemTypeMismatch() throws JsonProcessingException {
+        mockAuthSuccess();
+
+        ApiResponse response = cbPlanService.createCbPlan(
+                requestWithContentList(List.of(NON_CONTENT_ITEM)), null, TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_LIST_ITEM_TYPE_MISMATCH);
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_emptyContentList_skipsContentValidation() throws JsonProcessingException {
+        mockAuthSuccess();
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(requestWithContentList(List.of()), null, TOKEN);
+
+        assertContentAccepted();
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_contentListNotAList_skipsContentValidation() throws JsonProcessingException {
+        mockAuthSuccess();
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(requestWithContentList(CONTENT_ID_PLATFORM), null, TOKEN);
+
+        assertContentAccepted();
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_nullRequest_skipsContentValidation() throws JsonProcessingException {
+        mockAuthSuccess();
+        when(validationService.validateRequest(any(), anyBoolean(), anyString(), any())).thenReturn(false);
+
+        cbPlanService.createCbPlan(null, null, TOKEN);
+
+        assertContentAccepted();
+        assertNoContentRead();
+    }
+
+    @Test
+    void createCbPlan_nonMapRequestBody_skipsContentValidation() throws JsonProcessingException {
+        mockAuthSuccess();
+        ApiRequest request = new ApiRequest();
+        request.setRequest(CONTENT_ID_PLATFORM);
+
+        cbPlanService.createCbPlan(request, null, TOKEN);
+
+        assertNoContentRead();
+    }
+
+    @Test
+    void updateCbPlan_contentNotLive_returns400WithoutUpdating() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockLivePlanForUpdate();
+        when(validationService.isUnauthorizedToUpdate(eq(USER_ID), anyMap(), any(), any())).thenReturn(false);
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.RETIRED);
+
+        ApiResponse response = cbPlanService.updateCbPlan(
+                apiRequest(updateRequestMap(List.of(platformItem(CONTENT_ID_PLATFORM)))), TOKEN);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+        assertTrue(response.getParams().getErr().startsWith(Constants.ERR_CONTENT_NOT_LIVE));
+        verify(cassandraOperation, never()).updateRecord(anyString(), anyString(), anyMap(), anyMap());
+    }
+
+    @Test
+    void updateCbPlan_platformAndExternalTogether_externalNotLive_returns400NamingIt() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockLivePlanForUpdate();
+        when(validationService.isUnauthorizedToUpdate(eq(USER_ID), anyMap(), any(), any())).thenReturn(false);
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        mockContentStatus(CONTENT_ID_EXTERNAL, Constants.RETIRED);
+
+        ApiResponse response = cbPlanService.updateCbPlan(apiRequest(updateRequestMap(
+                List.of(platformItem(CONTENT_ID_PLATFORM), platformItem(CONTENT_ID_EXTERNAL)))), TOKEN);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+        assertTrue(response.getParams().getErr().contains(CONTENT_ID_EXTERNAL));
+        assertFalse(response.getParams().getErr().contains(CONTENT_ID_PLATFORM));
+        verify(cassandraOperation, never()).updateRecord(anyString(), anyString(), anyMap(), anyMap());
+    }
+
+    @Test
+    void updateCbPlan_unauthorizedCaller_doesNotReadContent() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockLivePlanForUpdate();
+        when(validationService.isUnauthorizedToUpdate(eq(USER_ID), anyMap(), any(), any())).thenReturn(true);
+
+        cbPlanService.updateCbPlan(apiRequest(updateRequestMap(List.of(platformItem(CONTENT_ID_PLATFORM)))), TOKEN);
+
+        assertNoContentRead();
+        verify(cassandraOperation, never()).updateRecord(anyString(), anyString(), anyMap(), anyMap());
+    }
+
+    @Test
+    void updateCbPlan_planNotFound_doesNotReadContent() throws JsonProcessingException {
+        mockAuthSuccess();
+        when(validationService.validatePlanIdExists(any(), any())).thenReturn(true);
+        mockNoExistingPlan();
+
+        cbPlanService.updateCbPlan(apiRequest(updateRequestMap(List.of(platformItem(CONTENT_ID_PLATFORM)))), TOKEN);
+
+        assertNoContentRead();
+        verify(cassandraOperation, never()).updateRecord(anyString(), anyString(), anyMap(), anyMap());
+    }
+
+    private static final String NORMALIZER_STOP = "stop after content check";
+
+    private static ApiRequest aiCbpRequestWithContent(List<?> contentList) {
+        Map<String, Object> requestMap = aiCbpRequestMap();
+        requestMap.put(Constants.CONTENT_LIST, contentList);
+        return apiRequest(requestMap);
+    }
+
+    @Test
+    void createCbPlanByAdmin_platformAndExternalContentLive_createsPlan() throws JsonProcessingException {
+        mockAiCbpToken(Constants.ROLE_AICBP_ADMIN);
+        when(validationService.validateOrgCCA(eq(TARGET_ORG_ID), any())).thenReturn(false);
+        when(validationService.validateRequest(any(), eq(false), eq(TARGET_ORG_ID), any())).thenReturn(true);
+        mockInsertSuccess();
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        mockContentStatus(CONTENT_ID_EXTERNAL, Constants.LIVE);
+
+        ApiResponse response = cbPlanService.createCbPlanByAdmin(aiCbpRequestWithContent(
+                List.of(platformItem(CONTENT_ID_PLATFORM), platformItem(CONTENT_ID_EXTERNAL))), TOKEN);
+
+        assertEquals(HttpStatus.CREATED, response.getResponseCode());
+        verify(contentLookupService).getContentMetadata(CONTENT_ID_PLATFORM);
+        verify(contentLookupService).getContentMetadata(CONTENT_ID_EXTERNAL);
+    }
+
+    @Test
+    void createCbPlanByAdmin_contentNotLive_returns400WithoutInsert() throws JsonProcessingException {
+        mockAiCbpToken(Constants.ROLE_AICBP_ADMIN);
+        when(validationService.validateOrgCCA(eq(TARGET_ORG_ID), any())).thenReturn(false);
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.RETIRED);
+
+        ApiResponse response = cbPlanService.createCbPlanByAdmin(
+                aiCbpRequestWithContent(List.of(platformItem(CONTENT_ID_PLATFORM))), TOKEN);
+
+        assertContentRejected(response, Constants.ERR_CONTENT_NOT_LIVE);
+        assertTrue(response.getParams().getErr().contains(CONTENT_ID_PLATFORM));
+    }
+
+    @Test
+    void updateCbPlan_platformAndExternalTogetherLive_passesContentCheck() throws JsonProcessingException {
+        mockAuthSuccess();
+        mockLivePlanForUpdate();
+        when(validationService.isUnauthorizedToUpdate(eq(USER_ID), anyMap(), any(), any())).thenReturn(false);
+        mockContentStatus(CONTENT_ID_PLATFORM, Constants.LIVE);
+        mockContentStatus(CONTENT_ID_EXTERNAL, Constants.LIVE);
+        when(validationService.validateAndNormalizeContentList(anyMap())).thenReturn(List.of(NORMALIZER_STOP));
+
+        ApiResponse response = cbPlanService.updateCbPlan(apiRequest(updateRequestMap(
+                List.of(platformItem(CONTENT_ID_PLATFORM), platformItem(CONTENT_ID_EXTERNAL)))), TOKEN);
+
+        verify(validationService).validateAndNormalizeContentList(anyMap());
+        verify(contentLookupService).getContentMetadata(CONTENT_ID_PLATFORM);
+        verify(contentLookupService).getContentMetadata(CONTENT_ID_EXTERNAL);
+        assertFalse(response.getParams().getErr().startsWith(Constants.ERR_CONTENT_NOT_LIVE));
     }
 }

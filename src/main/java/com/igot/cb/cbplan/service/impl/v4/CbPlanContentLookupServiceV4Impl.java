@@ -368,11 +368,10 @@ public class CbPlanContentLookupServiceV4Impl {
                     + propertiesCache.getProperty(Constants.EXTERNAL_CONTENT_READ_END_POINT)
                     + "/" + contentId;
             Map<String, Object> response = (Map<String, Object>) outboundRequestHandlerService.fetchResult(url);
-            if (Objects.nonNull(response) && response.containsKey(Constants.RESULT)) {
-                Map<String, Object> result = (Map<String, Object>) response.get(Constants.RESULT);
-                Map<String, Object> event = (Map<String, Object>) result.get(Constants.EVENT);
-                if (Objects.nonNull(event) && !event.isEmpty()) {
-                    return event;
+            if (MapUtils.isNotEmpty(response) && response.containsKey(Constants.CONTENT)) {
+                Map<String, Object> content = (Map<String, Object>) response.get(Constants.CONTENT);
+                if (MapUtils.isNotEmpty(content)) {
+                    return content;
                 }
             }
         } catch (Exception e) {

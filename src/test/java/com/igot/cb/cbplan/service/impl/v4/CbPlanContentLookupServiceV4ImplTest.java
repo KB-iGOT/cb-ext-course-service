@@ -263,23 +263,31 @@ class CbPlanContentLookupServiceV4ImplTest {
     }
 
     @Test
-    void getContentMetadata_usesExternalContentApiForExtPrefix() throws Exception {
-        String externalContentId = Constants.EXTERNAL_CONTENT_PREFIX + "event1";
+    void getContentMetadata_extractsFieldsFromCiosExternalContentResponse() throws Exception {
+        String externalContentId = Constants.EXTERNAL_CONTENT_PREFIX + "course1";
         when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
-        Map<String, Object> apiResponse = new HashMap<>();
-        apiResponse.put(Constants.RESULT, Map.of(Constants.EVENT, Map.of("name", "Event 1")));
+        Map<String, Object> apiResponse = Map.of(
+                Constants.CONTENT, Map.of(
+                        "name", "Data Analysis with R Programming",
+                        Constants.STATUS, Constants.LIVE,
+                        "identifier", externalContentId));
         when(outboundRequestHandlerService.fetchResult(anyString())).thenReturn(apiResponse);
+
         Map<String, Object> result = contentLookupService.getContentMetadata(externalContentId);
-        assertEquals("Event 1", result.get("name"));
+
+        assertEquals("Data Analysis with R Programming", result.get("name"));
+        assertEquals(Constants.LIVE, result.get(Constants.STATUS));
+        assertEquals(externalContentId, result.get("identifier"));
     }
 
     @Test
-    void getContentMetadata_returnsEmptyMapWhenExternalEventMissing() throws Exception {
-        String externalContentId = Constants.EXTERNAL_CONTENT_PREFIX + "event1";
+    void getContentMetadata_returnsEmptyMapWhenExternalContentKeyMissing() throws Exception {
+        String externalContentId = Constants.EXTERNAL_CONTENT_PREFIX + "course1";
         when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
         Map<String, Object> apiResponse = new HashMap<>();
-        apiResponse.put(Constants.RESULT, new HashMap<String, Object>());
+        apiResponse.put("someOtherKey", "value");
         when(outboundRequestHandlerService.fetchResult(anyString())).thenReturn(apiResponse);
+
         assertTrue(contentLookupService.getContentMetadata(externalContentId).isEmpty());
     }
 
@@ -381,5 +389,34 @@ class CbPlanContentLookupServiceV4ImplTest {
     void constructor_withValidDependencies_createsInstance() {
         assertNotNull(new CbPlanContentLookupServiceV4Impl(
                 cassandraOperation, redisCacheMgr, outboundRequestHandlerService, serverProperties));
+    }
+
+    @Test
+    void getContentMetadata_returnsEmptyMapWhenExternalContentMapIsEmpty() throws Exception {
+        String externalContentId = Constants.EXTERNAL_CONTENT_PREFIX + "course1";
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        Map<String, Object> apiResponse = Map.of(Constants.CONTENT, new HashMap<String, Object>());
+        when(outboundRequestHandlerService.fetchResult(anyString())).thenReturn(apiResponse);
+
+        assertTrue(contentLookupService.getContentMetadata(externalContentId).isEmpty());
+    }
+
+    @Test
+    void getContentMetadata_returnsEmptyMapWhenExternalApiReturnsNull() throws Exception {
+        String externalContentId = Constants.EXTERNAL_CONTENT_PREFIX + "course1";
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        when(outboundRequestHandlerService.fetchResult(anyString())).thenReturn(null);
+
+        assertTrue(contentLookupService.getContentMetadata(externalContentId).isEmpty());
+    }
+
+    @Test
+    void getContentMetadata_swallowsExceptionsForExternalPath() throws Exception {
+        String externalContentId = Constants.EXTERNAL_CONTENT_PREFIX + "course1";
+        when(redisCacheMgr.getFromCache(anyString())).thenReturn(null);
+        when(outboundRequestHandlerService.fetchResult(anyString()))
+                .thenThrow(new RuntimeException("cios service down"));
+
+        assertTrue(contentLookupService.getContentMetadata(externalContentId).isEmpty());
     }
 }

@@ -919,6 +919,14 @@ public class Constants {
     public static final String CB_PLAN_V4_PREV_POSTING_DICT_KEY_SUFFIX = ":prevdict";
     public static final String ERR_INVALID_OR_MISSING_AUTH_TOKEN = "Invalid or missing authentication token";
     public static final String API_PROVIDER_NOTIFICATION_SYNC = "api.accessSettings.provider.notification.sync";
+    // CB Plan V4 content validation - identifier prefixes (EXTERNAL_CONTENT_PREFIX "ext_" is defined above)
+    public static final String PLATFORM_CONTENT_PREFIX = "do_";
+    public static final List<String> CONTENT_ID_PREFIXES = List.of(PLATFORM_CONTENT_PREFIX, EXTERNAL_CONTENT_PREFIX);
+    // CB Plan V4 content validation - error messages (an identifier list is appended by the caller)
+    public static final String ERR_CONTENT_NOT_LIVE = "The following content is not live: ";
+    public static final String ERR_CONTENT_NOT_VERIFIABLE = "Could not verify the live status of the following content: ";
+    public static final String ERR_CONTENT_INVALID_IDENTIFIER = "Content identifier must start with do_ or ext_: ";
+    public static final String ERR_CONTENT_LIST_ITEM_TYPE_MISMATCH = "contentList items must all be written the same way: either all course objects or all plain identifier strings";
 
     private Constants() {
     }

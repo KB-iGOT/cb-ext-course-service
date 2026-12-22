@@ -116,6 +116,10 @@ public class CbPlanServiceV4Impl implements CbPlanServiceV4 {
 
             log.info("CbPlanServiceV4Impl.createCbPlan: userId={}, orgId={}", userId, userRootOrgId);
 
+            if (hasInvalidContent(request, response)) {
+                return response;
+            }
+
             serializeContentListInRequest(request);
 
             if (!validateV4Request(request, isCCA, userRootOrgId, response)) {
@@ -319,7 +323,6 @@ public class CbPlanServiceV4Impl implements CbPlanServiceV4 {
      */
     private void executeUpdateFlow(ApiRequest request, String userId, String userOrgId,
                                    List<String> userRoles, ApiResponse response) throws JsonProcessingException {
-        serializeContentListInRequest(request);
         Map<String, Object> updatedCbPlan = (Map<String, Object>) request.getRequest();
         String cbPlanId = (String) updatedCbPlan.get(Constants.ID);
         Map<String, Object> existingCbPlan = fetchExistingPlan(cbPlanId, response);
@@ -329,6 +332,10 @@ public class CbPlanServiceV4Impl implements CbPlanServiceV4 {
         if (validationService.isUnauthorizedToUpdate(userId, existingCbPlan, userRoles, response)) {
             return;
         }
+        if (hasInvalidContent(request, response)) {
+            return;
+        }
+        serializeContentListInRequest(request);
         executeAuthorizedUpdate(request, userId, userOrgId, updatedCbPlan, existingCbPlan, response);
     }
 
@@ -2139,5 +2146,172 @@ public class CbPlanServiceV4Impl implements CbPlanServiceV4 {
      */
     private boolean isNonBlankString(Object value) {
         return value instanceof String str && StringUtils.isNotBlank(str);
+    }
+
+    /**
+     * Checks that every course in the request's contentList is valid and Live before the plan is saved.
+     * Each course is checked on its own, so one plan may contain both {@code do_} and {@code ext_} courses.
+     * Status is read through the existing Redis-first content lookup
+     * ({@link CbPlanContentLookupServiceV4Impl#getContentMetadata(String)}), which reads Redis and, on a miss,
+     * calls the content service for {@code do_} ids and CIOS for {@code ext_} ids. Must run before serializeContentListInRequest, while contentList still
+     * holds objects or plain identifiers rather than serialized JSON strings. Never throws.
+     *
+     * @param request  the incoming create/update request
+     * @param response API response, populated with a 400 error when the content is rejected
+     * @return true when the content is rejected; false when every course is Live or the list is empty
+     */
+    private boolean hasInvalidContent(ApiRequest request, ApiResponse response) {
+        List<?> items = extractContentItems(request);
+        if (CollectionUtils.isEmpty(items)) {
+            return false;
+        }
+        if (hasMixedItemTypes(items)) {
+            return rejectContent(response, Constants.ERR_CONTENT_LIST_ITEM_TYPE_MISMATCH);
+        }
+        List<String> contentIds = items.stream().map(this::toContentId).distinct().toList();
+        String idError = findContentIdError(contentIds);
+        if (StringUtils.isNotBlank(idError)) {
+            return rejectContent(response, idError);
+        }
+        return hasNonLiveContent(contentIds, response);
+    }
+
+    /**
+     * Extracts the raw contentList items from the request body.
+     *
+     * @param request the incoming request
+     * @return the contentList items, or an empty list when the body or the list is absent
+     */
+    private List<?> extractContentItems(ApiRequest request) {
+        if (Objects.isNull(request) || !(request.getRequest() instanceof Map<?, ?> body)) {
+            return Collections.emptyList();
+        }
+        Object raw = body.get(Constants.CONTENT_LIST);
+        return raw instanceof List<?> items ? items : Collections.emptyList();
+    }
+
+    /**
+     * Checks how the items are written, not which kind of course they are: every item must be a course object
+     * ({@code {"identifier":"do_1",...}}) or every item a plain identifier string ({@code "do_1"}). A list may
+     * freely combine {@code do_} and {@code ext_} courses; each one is checked against its own system.
+     *
+     * @param items contentList items
+     * @return true when objects and plain strings (or other values) are combined in one list
+     */
+    private boolean hasMixedItemTypes(List<?> items) {
+        return !(items.stream().allMatch(String.class::isInstance) || items.stream().allMatch(Map.class::isInstance));
+    }
+
+    /**
+     * Returns the identifier of a contentList item: the {@code identifier} field of an object,
+     * or the item itself when it is a plain identifier.
+     *
+     * @param item contentList item, already known to be a Map or a String
+     * @return the identifier, or null when an object has none
+     */
+    private String toContentId(Object item) {
+        return item instanceof Map<?, ?> map ? MapUtils.getString(map, Constants.IDENTIFIER) : (String) item;
+    }
+
+    /**
+     * Finds the first invalid identifier: blank, or not starting with a known prefix.
+     *
+     * @param contentIds identifiers to check
+     * @return the error message for the first invalid identifier, or null when all are valid
+     */
+    private String findContentIdError(List<String> contentIds) {
+        for (String contentId : contentIds) {
+            if (StringUtils.isBlank(contentId)) {
+                return Constants.ERR_CONTENT_ID_REQUIRED;
+            }
+            if (hasUnknownContentPrefix(contentId)) {
+                return Constants.ERR_CONTENT_INVALID_IDENTIFIER + contentId;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * An identifier is unknown unless it starts with {@code do_} or {@code ext_} and has characters after the prefix.
+     *
+     * @param contentId content identifier
+     * @return true when the identifier has no known prefix
+     */
+    private boolean hasUnknownContentPrefix(String contentId) {
+        return Constants.CONTENT_ID_PREFIXES.stream()
+                .noneMatch(prefix -> contentId.startsWith(prefix) && contentId.length() > prefix.length());
+    }
+
+    /**
+     * Reads the status of every course and rejects the request when any is not Live or could not be verified,
+     * reporting all offending identifiers in one response.
+     *
+     * @param contentIds distinct identifiers to check
+     * @param response   API response, populated with a 400 error when the content is rejected
+     * @return true when any course is not Live or could not be verified
+     */
+    private boolean hasNonLiveContent(List<String> contentIds, ApiResponse response) {
+        List<String> notLive = new ArrayList<>();
+        List<String> unverifiable = new ArrayList<>();
+        for (String contentId : contentIds) {
+            String status = readContentStatus(contentId);
+            if (StringUtils.isBlank(status)) {
+                unverifiable.add(contentId);
+            } else if (!Constants.LIVE.equalsIgnoreCase(status)) {
+                notLive.add(contentId);
+            }
+        }
+        if (CollectionUtils.isEmpty(notLive) && CollectionUtils.isEmpty(unverifiable)) {
+            return false;
+        }
+        log.warn("CbPlanServiceV4Impl.hasNonLiveContent: notLive={}, unverifiable={}", notLive, unverifiable);
+        return rejectContent(response, buildContentStatusError(notLive, unverifiable));
+    }
+
+    /**
+     * Reads the status of one course through the existing Redis-first content lookup.
+     *
+     * @param contentId content identifier
+     * @return the content status, or null when it could not be read
+     */
+    private String readContentStatus(String contentId) {
+        try {
+            return MapUtils.getString(contentLookupService.getContentMetadata(contentId), Constants.STATUS);
+        } catch (JsonProcessingException e) {
+            log.error("CbPlanServiceV4Impl.readContentStatus: failed to read contentId={}", contentId, e);
+            return null;
+        }
+    }
+
+    /**
+     * Builds the error message, listing not-Live and unverifiable identifiers under their own labels.
+     *
+     * @param notLive      identifiers whose status is not Live
+     * @param unverifiable identifiers whose status could not be read
+     * @return the combined error message
+     */
+    private String buildContentStatusError(List<String> notLive, List<String> unverifiable) {
+        List<String> parts = new ArrayList<>();
+        if (CollectionUtils.isNotEmpty(notLive)) {
+            parts.add(Constants.ERR_CONTENT_NOT_LIVE + notLive);
+        }
+        if (CollectionUtils.isNotEmpty(unverifiable)) {
+            parts.add(Constants.ERR_CONTENT_NOT_VERIFIABLE + unverifiable);
+        }
+        return String.join(" ", parts);
+    }
+
+    /**
+     * Sets a 400 BAD_REQUEST failure on the response.
+     *
+     * @param response     API response to populate
+     * @param errorMessage the error message
+     * @return always true (content rejected), so callers can return it directly
+     */
+    private boolean rejectContent(ApiResponse response, String errorMessage) {
+        response.getParams().setStatus(Constants.FAILED);
+        response.getParams().setErr(errorMessage);
+        response.setResponseCode(HttpStatus.BAD_REQUEST);
+        return true;
     }
 }
